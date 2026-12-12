@@ -8,7 +8,7 @@ export function documentFormat(name: string): DocumentFormat | null {
 }
 
 export function documentFormatLabel(format: DocumentFormat): string {
-  return format.toUpperCase();
+  return format === 'note' ? '노트' : format.toUpperCase();
 }
 
 export function documentPageSelector(format: DocumentFormat): string {
@@ -25,6 +25,7 @@ export function documentPageSelector(format: DocumentFormat): string {
     case 'hwpx':
       return '.hangul-page';
     case 'pdf':
+    case 'note':
       return '';
   }
 }

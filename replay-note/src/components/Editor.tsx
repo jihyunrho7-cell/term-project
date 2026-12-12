@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Board, DocumentFormat, DocumentRecord, Point, Stroke, Tool } from '../types';
 import {
+  type Bounds,
+  constrainShape,
+  mapStroke,
+  strokeBounds,
   drawLiveSegment,
+  HIGHLIGHTER_SCALE,
   PAGE_UNITS,
   pageDuration,
   PARAGRAPH_IDLE_MS,
@@ -12,11 +17,12 @@ import {
 import { documentFormat } from '../utils/document';
 import { openPdf, pdfErrorMessage, type PdfDocument } from '../utils/pdf';
 import { saveBoard, saveDocument } from '../utils/storage';
-import { OfficeDocumentSurface, PdfDocumentPages, type InkPointer } from './DocumentPages';
+import { NotePages, OfficeDocumentSurface, PdfDocumentPages, type InkPointer } from './DocumentPages';
 import Icon from './Icon';
 import ThumbnailSidebar from './ThumbnailSidebar';
 
 const COLORS = ['#111827', '#dc2626', '#2563eb', '#15803d', '#f59e0b', '#7c3aed'];
+const HIGHLIGHT_COLORS = ['#facc15', '#4ade80', '#f472b6', '#38bdf8', '#fb923c'];
 const MIN_WIDTH = 10;
 const MAX_WIDTH = 120;
 const SPEEDS = [0.5, 1, 2];
@@ -31,17 +37,66 @@ function clampZoom(value: number): number {
   return Math.round(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value)) * 100) / 100;
 }
 
-function findScrollable(start: HTMLElement, limit: HTMLElement): HTMLElement {
-  let node: HTMLElement | null = start;
-  while (node && node !== limit.parentElement) {
-    const overflow = getComputedStyle(node);
-    const canScroll =
-      (node.scrollHeight > node.clientHeight + 1 && /(auto|scroll)/.test(overflow.overflowY)) ||
-      (node.scrollWidth > node.clientWidth + 1 && /(auto|scroll)/.test(overflow.overflowX));
-    if (canScroll) return node;
-    node = node.parentElement;
+type Selection = { pageNumber: number; ids: string[] };
+
+type SelectDrag = {
+  mode: 'marquee' | 'move' | 'resize';
+  pageNumber: number;
+  canvas: HTMLCanvasElement;
+  startX: number;
+  startY: number;
+  original: Stroke[];
+  ids: Set<string>;
+  bounds: Bounds | null;
+  handle: number;
+  marquee: HTMLElement | null;
+  current: Stroke[];
+  moved: boolean;
+  lastX: number;
+  lastY: number;
+};
+
+const HANDLE_RADIUS_PX = 14;
+const MIN_DRAG_PX = 4;
+
+function percent(units: number): string {
+  return `${(Math.min(PAGE_UNITS, Math.max(0, units)) / PAGE_UNITS) * 100}%`;
+}
+
+/** 선택한 획 주위에 점선 상자와 모서리 손잡이를 그린다(쪽 요소 안에 얹는 DOM이라 확대·축소에도 위치가 맞는다). */
+function placeSelectionOverlay(page: HTMLElement, bounds: Bounds) {
+  let overlay = page.querySelector<HTMLElement>(':scope > .sel-overlay');
+  if (!overlay) {
+    overlay = page.ownerDocument.createElement('div');
+    overlay.className = 'sel-overlay';
+    for (let index = 0; index < 4; index += 1) {
+      const handle = page.ownerDocument.createElement('span');
+      handle.className = `sel-handle h${index}`;
+      overlay.append(handle);
+    }
+    page.append(overlay);
   }
-  return limit;
+  overlay.style.left = percent(bounds.minX);
+  overlay.style.top = percent(bounds.minY);
+  overlay.style.width = `${((Math.min(PAGE_UNITS, bounds.maxX) - Math.max(0, bounds.minX)) / PAGE_UNITS) * 100}%`;
+  overlay.style.height = `${((Math.min(PAGE_UNITS, bounds.maxY) - Math.max(0, bounds.minY)) / PAGE_UNITS) * 100}%`;
+}
+
+function distanceToStroke(stroke: Stroke, px: number, py: number, unitX: number, unitY: number): number {
+  const pts = stroke.points;
+  let best = Number.POSITIVE_INFINITY;
+  for (let index = 0; index < pts.length; index += 1) {
+    const ax = pts[index].x * unitX;
+    const ay = pts[index].y * unitY;
+    const bx = index + 1 < pts.length ? pts[index + 1].x * unitX : ax;
+    const by = index + 1 < pts.length ? pts[index + 1].y * unitY : ay;
+    const dx = bx - ax;
+    const dy = by - ay;
+    const lengthSquared = dx * dx + dy * dy;
+    const ratio = lengthSquared === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lengthSquared));
+    best = Math.min(best, Math.hypot(px - (ax + dx * ratio), py - (ay + dy * ratio)));
+  }
+  return best;
 }
 
 type Props = {
@@ -85,14 +140,25 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
   const [activePage, setActivePage] = useState(1);
   const [tool, setTool] = useState<Tool>('pen');
   const [color, setColor] = useState(COLORS[0]);
-  const [width, setWidth] = useState(42);
+  const [width, setWidth] = useState(60);
+  const penColorRef = useRef(COLORS[0]);
+  const highlightColorRef = useRef(HIGHLIGHT_COLORS[0]);
   const [handMode, setHandMode] = useState(false);
   const [shape, setShape] = useState<ShapeKind>('free');
   const [zoom, setZoom] = useState(1);
   const [showSidebar, setShowSidebar] = useState(() => window.innerWidth > 900);
   const [showPlayback, setShowPlayback] = useState(() => window.innerWidth > 1100);
   const stageRef = useRef<HTMLDivElement>(null);
-  const panRef = useRef<{ x: number; y: number; target: HTMLElement } | null>(null);
+  const [selection, setSelectionState] = useState<Selection | null>(null);
+  const selectionRef = useRef<Selection | null>(null);
+  const selectDragRef = useRef<SelectDrag | null>(null);
+  const handModeRef = useRef(false);
+  handModeRef.current = handMode;
+
+  function setSelection(next: Selection | null) {
+    selectionRef.current = next;
+    setSelectionState(next);
+  }
   const [undoStack, setUndoStack] = useState<Stroke[][]>([]);
   const [redoStack, setRedoStack] = useState<Stroke[][]>([]);
   const [isDrawing, setIsDrawing] = useState(false);
@@ -115,6 +181,10 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
   );
 
   const drawingRef = useRef<ActiveStroke | null>(null);
+  const objectEraseRef = useRef<{ pageNumber: number; original: Stroke[]; remaining: Stroke[] } | null>(null);
+  const eraserWrapRef = useRef<HTMLSpanElement>(null);
+  const [eraserMode, setEraserMode] = useState<'pixel' | 'stroke'>('pixel');
+  const [eraserMenu, setEraserMenu] = useState(false);
   const playheadRef = useRef(0);
   const speedRef = useRef(speed);
   const boardRef = useRef(board);
@@ -298,7 +368,7 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
   }
 
   function handlePointerDown(canvas: HTMLCanvasElement, event: InkPointer, pageNumber: number) {
-    if (event.pointerType === 'touch' || isPlaying || handMode) return;
+    if (event.pointerType === 'touch' || isPlaying) return;
     if (isPaused) {
       setIsPaused(false);
       playheadRef.current = 0;
@@ -307,6 +377,16 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
     setActivePage(pageNumber);
     canvas.setPointerCapture(event.pointerId);
     const pageStrokes = boardRef.current.pages.find((page) => page.pageNumber === pageNumber)?.strokes ?? [];
+    if (handMode) {
+      startSelect(canvas, event, pageNumber, pageStrokes);
+      return;
+    }
+    if (tool === 'eraser' && eraserMode === 'stroke') {
+      objectEraseRef.current = { pageNumber, original: pageStrokes, remaining: pageStrokes };
+      setIsDrawing(true);
+      eraseObjectsAt(canvas, event);
+      return;
+    }
     const now = performance.now();
     const previousActivity = lastActivityRef.current.get(pageNumber);
     const idleTime = previousActivity === undefined ? 0 : now - previousActivity;
@@ -329,28 +409,104 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
       origin: point,
     };
     setIsDrawing(true);
-    drawLiveSegment(canvas, stroke, point, point);
+    if (stroke.tool === 'highlighter') {
+      redrawPage(canvas, [...pageStrokes, stroke]);
+    } else {
+      drawLiveSegment(canvas, stroke, point, point);
+    }
+  }
+
+  /** 대상 지우개: 포인터가 닿은 획을 통째로 지운다. 손을 뗄 때 한 번에 확정하고 실행 취소로 되돌릴 수 있다. */
+  function eraseObjectsAt(canvas: HTMLCanvasElement, event: InkPointer) {
+    const session = objectEraseRef.current;
+    if (!session) return;
+    const rect = canvas.getBoundingClientRect();
+    const px = event.clientX - rect.left;
+    const py = event.clientY - rect.top;
+    const unitX = rect.width / PAGE_UNITS;
+    const unitY = rect.height / PAGE_UNITS;
+    const remaining = session.remaining.filter((stroke) => {
+      if (stroke.tool === 'eraser') return true;
+      const visual = stroke.width * unitX * (stroke.tool === 'highlighter' ? HIGHLIGHTER_SCALE : 0.5);
+      const reach = 8 + Math.max(1, visual / 2);
+      const pts = stroke.points;
+      for (let index = 0; index < pts.length; index += 1) {
+        const ax = pts[index].x * unitX;
+        const ay = pts[index].y * unitY;
+        const bx = index + 1 < pts.length ? pts[index + 1].x * unitX : ax;
+        const by = index + 1 < pts.length ? pts[index + 1].y * unitY : ay;
+        const dx = bx - ax;
+        const dy = by - ay;
+        const lengthSquared = dx * dx + dy * dy;
+        const ratio = lengthSquared === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lengthSquared));
+        if (Math.hypot(px - (ax + dx * ratio), py - (ay + dy * ratio)) <= reach) return false;
+      }
+      return true;
+    });
+    if (remaining.length !== session.remaining.length) {
+      session.remaining = remaining;
+      redrawPage(canvas, remaining);
+    }
   }
 
   function handlePointerMove(canvas: HTMLCanvasElement, event: InkPointer) {
+    if (selectDragRef.current) {
+      moveSelect(canvas, event);
+      return;
+    }
+    if (handModeRef.current) {
+      updateSelectCursor(canvas, event);
+      return;
+    }
+    if (canvas.style.cursor) canvas.style.cursor = '';
+    if (objectEraseRef.current) {
+      eraseObjectsAt(canvas, event);
+      return;
+    }
     const active = drawingRef.current;
     if (!active) return;
+    const pageStrokes = boardRef.current.pages.find((page) => page.pageNumber === active.pageNumber)?.strokes ?? [];
     if (active.shape !== 'free') {
-      const end = toPoint(canvas, event, active.origin.t);
+      let end: { x: number; y: number } = toPoint(canvas, event, active.origin.t);
+      if (event.shiftKey) {
+        const rect = canvas.getBoundingClientRect();
+        end = constrainShape(active.shape, active.origin, end, rect.height / rect.width);
+      }
       active.stroke.points = shapePoints(active.shape, active.origin, end, active.origin.t);
-      const pageStrokes = boardRef.current.pages.find((page) => page.pageNumber === active.pageNumber)?.strokes ?? [];
       redrawPage(canvas, [...pageStrokes, active.stroke]);
       return;
     }
-    const point = toPoint(canvas, event, pageDuration(
-      boardRef.current.pages.find((page) => page.pageNumber === active.pageNumber)?.strokes ?? [],
-    ) + performance.now() - active.startedAt);
+    const point = toPoint(canvas, event, pageDuration(pageStrokes) + performance.now() - active.startedAt);
     const previous = active.stroke.points[active.stroke.points.length - 1];
     active.stroke.points.push(point);
-    drawLiveSegment(canvas, active.stroke, previous, point);
+    if (active.stroke.tool === 'highlighter') {
+      redrawPage(canvas, [...pageStrokes, active.stroke]);
+    } else {
+      drawLiveSegment(canvas, active.stroke, previous, point);
+    }
   }
 
   function handlePointerUp() {
+    if (selectDragRef.current) {
+      endSelect();
+      return;
+    }
+    const erase = objectEraseRef.current;
+    if (erase) {
+      objectEraseRef.current = null;
+      setIsDrawing(false);
+      if (erase.remaining.length !== erase.original.length) {
+        if (historyPageRef.current !== erase.pageNumber) {
+          historyPageRef.current = erase.pageNumber;
+          setUndoStack([erase.original]);
+        } else {
+          setUndoStack((history) => [...history, erase.original]);
+        }
+        setRedoStack([]);
+        updateStrokes(erase.pageNumber, erase.remaining);
+      }
+      return;
+    }
     const active = drawingRef.current;
     if (!active) return;
     const pageStrokes = boardRef.current.pages.find((page) => page.pageNumber === active.pageNumber)?.strokes ?? [];
@@ -440,7 +596,7 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
 
   const paragraphCount = strokes.length === 0 ? 0 : lastParagraph(strokes) + 1;
   const segmentCount = Math.ceil(duration / PLAYBACK_SEGMENT_MS);
-  const onDrawStart = useCallback(handlePointerDown, [color, handMode, isPaused, isPlaying, shape, tool, width]);
+  const onDrawStart = useCallback(handlePointerDown, [color, eraserMode, handMode, isPaused, isPlaying, shape, tool, width]);
   const onDrawMove = useCallback(handlePointerMove, []);
   const onDrawEnd = useCallback(handlePointerUp, []);
   const onPdfRenderError = useCallback((reason: unknown) => {
@@ -459,15 +615,38 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
         ? shape
         : tool;
 
+  function switchTool(next: Tool) {
+    if (next === tool) return;
+    if (tool === 'highlighter') highlightColorRef.current = color;
+    else if (tool === 'pen') penColorRef.current = color;
+    setTool(next);
+    if (next === 'highlighter') setColor(highlightColorRef.current);
+    else if (next === 'pen' || tool === 'highlighter') setColor(penColorRef.current);
+  }
+
+  function pickColor(next: string) {
+    setColor(next);
+    setHandMode(false);
+    if (tool === 'eraser') {
+      penColorRef.current = next;
+      setTool('pen');
+    } else if (tool === 'highlighter') {
+      highlightColorRef.current = next;
+    } else {
+      penColorRef.current = next;
+    }
+  }
+
   function chooseTool(key: ToolKey) {
     setHandMode(key === 'hand');
     if (key === 'hand') return;
+    setSelection(null);
     if (key === 'pen' || key === 'highlighter' || key === 'eraser') {
-      setTool(key);
+      switchTool(key);
       setShape('free');
       return;
     }
-    if (tool === 'eraser') setTool('pen');
+    if (tool === 'eraser') switchTool('pen');
     setShape(key);
   }
 
@@ -492,33 +671,291 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
     }
   }
 
-  function startPan(event: React.PointerEvent<HTMLDivElement>) {
-    if (!handMode || event.pointerType === 'touch') return;
+  function pushHistory(pageNumber: number, original: Stroke[]) {
+    if (historyPageRef.current !== pageNumber) {
+      historyPageRef.current = pageNumber;
+      setUndoStack([original]);
+    } else {
+      setUndoStack((history) => [...history, original]);
+    }
+    setRedoStack([]);
+  }
+
+  function pageStrokesOf(pageNumber: number): Stroke[] {
+    return boardRef.current.pages.find((page) => page.pageNumber === pageNumber)?.strokes ?? [];
+  }
+
+  /** 선택(손) 도구: 빈 곳을 끌면 점선 사각형으로 선택, 선택된 상자 안을 끌면 이동, 모서리를 끌면 크기 조절. */
+  function startSelect(canvas: HTMLCanvasElement, event: InkPointer, pageNumber: number, pageStrokes: Stroke[]) {
+    const rect = canvas.getBoundingClientRect();
+    const unitX = rect.width / PAGE_UNITS;
+    const unitY = rect.height / PAGE_UNITS;
+    const px = event.clientX - rect.left;
+    const py = event.clientY - rect.top;
+    const current = selectionRef.current;
+    const base: SelectDrag = {
+      mode: 'marquee',
+      pageNumber,
+      canvas,
+      startX: event.clientX,
+      startY: event.clientY,
+      original: pageStrokes,
+      ids: new Set(),
+      bounds: null,
+      handle: -1,
+      marquee: null,
+      current: pageStrokes,
+      moved: false,
+      lastX: event.clientX,
+      lastY: event.clientY,
+    };
+
+    if (current && current.pageNumber === pageNumber) {
+      const ids = new Set(current.ids);
+      const bounds = strokeBounds(pageStrokes.filter((stroke) => ids.has(stroke.id)));
+      if (bounds) {
+        const corners = [
+          [bounds.minX, bounds.minY],
+          [bounds.maxX, bounds.minY],
+          [bounds.maxX, bounds.maxY],
+          [bounds.minX, bounds.maxY],
+        ];
+        const handle = corners.findIndex(
+          ([x, y]) => Math.hypot(x * unitX - px, y * unitY - py) <= HANDLE_RADIUS_PX,
+        );
+        const inside =
+          px >= bounds.minX * unitX && px <= bounds.maxX * unitX && py >= bounds.minY * unitY && py <= bounds.maxY * unitY;
+        if (handle >= 0 || inside) {
+          selectDragRef.current = { ...base, mode: handle >= 0 ? 'resize' : 'move', ids, bounds, handle };
+          return;
+        }
+      }
+    }
+
+    setSelection(null);
+    const marquee = pageOf(canvas).ownerDocument.createElement('div');
+    marquee.className = 'sel-marquee';
+    pageOf(canvas).append(marquee);
+    selectDragRef.current = { ...base, marquee };
+  }
+
+  function pageOf(canvas: HTMLCanvasElement): HTMLElement {
+    return canvas.parentElement ?? canvas;
+  }
+
+  function moveSelect(canvas: HTMLCanvasElement, event: InkPointer) {
+    const drag = selectDragRef.current;
+    if (!drag) return;
+    drag.lastX = event.clientX;
+    drag.lastY = event.clientY;
+    const rect = canvas.getBoundingClientRect();
+    const dxPx = event.clientX - drag.startX;
+    const dyPx = event.clientY - drag.startY;
+    if (!drag.moved && Math.hypot(dxPx, dyPx) < MIN_DRAG_PX) return;
+    drag.moved = true;
+
+    if (drag.mode === 'marquee' && drag.marquee) {
+      const x1 = Math.min(drag.startX, event.clientX) - rect.left;
+      const y1 = Math.min(drag.startY, event.clientY) - rect.top;
+      const x2 = Math.max(drag.startX, event.clientX) - rect.left;
+      const y2 = Math.max(drag.startY, event.clientY) - rect.top;
+      drag.marquee.style.left = `${(x1 / rect.width) * 100}%`;
+      drag.marquee.style.top = `${(y1 / rect.height) * 100}%`;
+      drag.marquee.style.width = `${((x2 - x1) / rect.width) * 100}%`;
+      drag.marquee.style.height = `${((y2 - y1) / rect.height) * 100}%`;
+      return;
+    }
+    const bounds = drag.bounds;
+    if (!bounds) return;
+
+    if (drag.mode === 'move') {
+      const dx = Math.min(PAGE_UNITS - bounds.maxX, Math.max(-bounds.minX, (dxPx / rect.width) * PAGE_UNITS));
+      const dy = Math.min(PAGE_UNITS - bounds.maxY, Math.max(-bounds.minY, (dyPx / rect.height) * PAGE_UNITS));
+      drag.current = drag.original.map((stroke) =>
+        drag.ids.has(stroke.id) ? mapStroke(stroke, (point) => ({ x: point.x + dx, y: point.y + dy })) : stroke,
+      );
+      redrawPage(canvas, drag.current);
+      placeSelectionOverlay(pageOf(canvas), {
+        minX: bounds.minX + dx,
+        minY: bounds.minY + dy,
+        maxX: bounds.maxX + dx,
+        maxY: bounds.maxY + dy,
+      });
+      return;
+    }
+
+    // 크기 조절: 잡은 모서리의 반대쪽 모서리를 고정한다. 기본은 비율 유지, Shift를 누르면 가로·세로를 따로.
+    const corners = [
+      { x: bounds.minX, y: bounds.minY },
+      { x: bounds.maxX, y: bounds.minY },
+      { x: bounds.maxX, y: bounds.maxY },
+      { x: bounds.minX, y: bounds.maxY },
+    ];
+    const grabbed = corners[drag.handle];
+    const anchor = corners[(drag.handle + 2) % 4];
+    const pointerX = ((event.clientX - rect.left) / rect.width) * PAGE_UNITS;
+    const pointerY = ((event.clientY - rect.top) / rect.height) * PAGE_UNITS;
+    let scaleX = (pointerX - anchor.x) / (grabbed.x - anchor.x);
+    let scaleY = (pointerY - anchor.y) / (grabbed.y - anchor.y);
+    scaleX = Math.max(0.1, scaleX);
+    scaleY = Math.max(0.1, scaleY);
+    if (!event.shiftKey) {
+      const uniform = Math.max(scaleX, scaleY);
+      scaleX = uniform;
+      scaleY = uniform;
+    }
+    drag.current = drag.original.map((stroke) =>
+      drag.ids.has(stroke.id)
+        ? mapStroke(
+            stroke,
+            (point) => ({ x: anchor.x + (point.x - anchor.x) * scaleX, y: anchor.y + (point.y - anchor.y) * scaleY }),
+            (scaleX + scaleY) / 2,
+          )
+        : stroke,
+    );
+    redrawPage(canvas, drag.current);
+    const next = strokeBounds(drag.current.filter((stroke) => drag.ids.has(stroke.id)));
+    if (next) placeSelectionOverlay(pageOf(canvas), next);
+  }
+
+  function endSelect() {
+    const drag = selectDragRef.current;
+    if (!drag) return;
+    selectDragRef.current = null;
+    drag.marquee?.remove();
+    const canvas = drag.canvas;
+
+    if (drag.mode === 'marquee') {
+      const rect = canvas.getBoundingClientRect();
+      const unitX = rect.width / PAGE_UNITS;
+      const unitY = rect.height / PAGE_UNITS;
+      const candidates = drag.original.filter((stroke) => stroke.tool !== 'eraser');
+      let ids: string[];
+      if (drag.moved) {
+        const left = Math.min(drag.startX, drag.lastX) - rect.left;
+        const right = Math.max(drag.startX, drag.lastX) - rect.left;
+        const top = Math.min(drag.startY, drag.lastY) - rect.top;
+        const bottom = Math.max(drag.startY, drag.lastY) - rect.top;
+        ids = candidates
+          .filter((stroke) =>
+            stroke.points.some((point) => {
+              const x = point.x * unitX;
+              const y = point.y * unitY;
+              return x >= left && x <= right && y >= top && y <= bottom;
+            }),
+          )
+          .map((stroke) => stroke.id);
+      } else {
+        const px = drag.startX - rect.left;
+        const py = drag.startY - rect.top;
+        let best: { id: string; distance: number } | null = null;
+        for (const stroke of candidates) {
+          const distance = distanceToStroke(stroke, px, py, unitX, unitY);
+          const reach = 10 + (stroke.width * unitX * (stroke.tool === 'highlighter' ? HIGHLIGHTER_SCALE : 0.5)) / 2;
+          if (distance <= reach && (!best || distance < best.distance)) best = { id: stroke.id, distance };
+        }
+        ids = best ? [best.id] : [];
+      }
+      setSelection(ids.length > 0 ? { pageNumber: drag.pageNumber, ids } : null);
+      return;
+    }
+
+    if (drag.moved) {
+      pushHistory(drag.pageNumber, drag.original);
+      updateStrokes(drag.pageNumber, drag.current);
+    }
+  }
+
+  function deleteSelection() {
+    const current = selectionRef.current;
+    if (!current) return;
+    const original = pageStrokesOf(current.pageNumber);
+    pushHistory(current.pageNumber, original);
+    updateStrokes(current.pageNumber, original.filter((stroke) => !current.ids.includes(stroke.id)));
+    setSelection(null);
+  }
+
+  /** 선택 도구일 때 마우스가 닿은 위치에 맞춰 커서 모양을 바꾼다. */
+  function updateSelectCursor(canvas: HTMLCanvasElement, event: InkPointer) {
+    const current = selectionRef.current;
+    let cursor = 'default';
+    if (current) {
+      const ids = new Set(current.ids);
+      const bounds = strokeBounds(pageStrokesOf(current.pageNumber).filter((stroke) => ids.has(stroke.id)));
+      if (bounds) {
+        const rect = canvas.getBoundingClientRect();
+        const unitX = rect.width / PAGE_UNITS;
+        const unitY = rect.height / PAGE_UNITS;
+        const px = event.clientX - rect.left;
+        const py = event.clientY - rect.top;
+        const corners = [
+          [bounds.minX, bounds.minY],
+          [bounds.maxX, bounds.minY],
+          [bounds.maxX, bounds.maxY],
+          [bounds.minX, bounds.maxY],
+        ];
+        const handle = corners.findIndex(([x, y]) => Math.hypot(x * unitX - px, y * unitY - py) <= HANDLE_RADIUS_PX);
+        if (handle >= 0) cursor = handle % 2 === 0 ? 'nwse-resize' : 'nesw-resize';
+        else if (px >= bounds.minX * unitX && px <= bounds.maxX * unitX && py >= bounds.minY * unitY && py <= bounds.maxY * unitY) {
+          cursor = 'move';
+        }
+      }
+    }
+    canvas.style.cursor = cursor;
+  }
+
+  useEffect(() => {
+    if (!eraserMenu) return undefined;
+    const close = (event: MouseEvent) => {
+      if (!eraserWrapRef.current?.contains(event.target as Node)) setEraserMenu(false);
+    };
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setEraserMenu(false);
+    };
+    window.addEventListener('mousedown', close);
+    window.addEventListener('keydown', onEscape);
+    return () => {
+      window.removeEventListener('mousedown', close);
+      window.removeEventListener('keydown', onEscape);
+    };
+  }, [eraserMenu]);
+
+  const shortcutsRef = useRef({ undo, redo, changeZoom, zoom, deleteSelection });
+  shortcutsRef.current = { undo, redo, changeZoom, zoom, deleteSelection };
+
+  // 선택한 획을 감싸는 점선 상자(손잡이 포함)를 그린다. 선택이 바뀌거나 필기 내용이 바뀌면 다시 그린다.
+  useEffect(() => {
     const stage = stageRef.current;
     if (!stage) return;
-    const target = findScrollable(event.target as HTMLElement, stage);
-    panRef.current = { x: event.clientX, y: event.clientY, target };
-    stage.setPointerCapture(event.pointerId);
-  }
-
-  function movePan(event: React.PointerEvent<HTMLDivElement>) {
-    const pan = panRef.current;
-    if (!pan) return;
-    pan.target.scrollLeft -= event.clientX - pan.x;
-    pan.target.scrollTop -= event.clientY - pan.y;
-    pan.x = event.clientX;
-    pan.y = event.clientY;
-  }
-
-  function endPan() {
-    panRef.current = null;
-  }
-
-  const shortcutsRef = useRef({ undo, redo, changeZoom, zoom });
-  shortcutsRef.current = { undo, redo, changeZoom, zoom };
+    stage.querySelectorAll('.sel-overlay').forEach((element) => element.remove());
+    if (!selection || !handMode) return;
+    const pageElement = stage.querySelector<HTMLElement>(
+      `[data-page-number="${selection.pageNumber}"], [data-tnote-page-number="${selection.pageNumber}"]`,
+    );
+    const ids = new Set(selection.ids);
+    const bounds = strokeBounds(
+      (board.pages.find((item) => item.pageNumber === selection.pageNumber)?.strokes ?? []).filter((stroke) =>
+        ids.has(stroke.id),
+      ),
+    );
+    if (pageElement && bounds) placeSelectionOverlay(pageElement, bounds);
+  }, [board, handMode, selection, zoom, pageCount]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      const typing = event.target as HTMLElement | null;
+      const inField = Boolean(typing && (typing.tagName === 'INPUT' || typing.tagName === 'TEXTAREA'));
+      if (!inField && selectionRef.current) {
+        if (event.key === 'Delete' || event.key === 'Backspace') {
+          event.preventDefault();
+          shortcutsRef.current.deleteSelection();
+          return;
+        }
+        if (event.key === 'Escape') {
+          setSelection(null);
+          return;
+        }
+      }
       if (!(event.ctrlKey || event.metaKey)) return;
       const target = event.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
@@ -559,7 +996,7 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
   }, []);
 
   const toolButtons: { key: ToolKey; label: string }[] = [
-    { key: 'hand', label: '이동 (손)' },
+    { key: 'hand', label: '선택·이동 (손)' },
     { key: 'pen', label: '펜' },
     { key: 'highlighter', label: '형광펜' },
     { key: 'eraser', label: '지우개' },
@@ -601,18 +1038,80 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
         </div>
 
         <div className="gn-group gn-tools">
-          {toolButtons.map((item) => (
-            <button
-              key={item.key}
-              className={`gn-btn${activeTool === item.key ? ' on' : ''}`}
-              onClick={() => chooseTool(item.key)}
-              aria-pressed={activeTool === item.key}
-              aria-label={item.label}
-              title={item.label}
-            >
-              <Icon name={item.key as 'hand' | 'pen' | 'highlighter' | 'eraser'} />
-            </button>
-          ))}
+          {toolButtons.map((item) =>
+            item.key === 'eraser' ? (
+              <span className="gn-pop-wrap" key="eraser" ref={eraserWrapRef}>
+                <button
+                  className={`gn-btn${activeTool === 'eraser' ? ' on' : ''}`}
+                  onClick={() => {
+                    if (activeTool === 'eraser') {
+                      setEraserMenu((value) => !value);
+                    } else {
+                      chooseTool('eraser');
+                      setEraserMenu(true);
+                    }
+                  }}
+                  aria-pressed={activeTool === 'eraser'}
+                  aria-haspopup="menu"
+                  aria-expanded={eraserMenu}
+                  aria-label="지우개"
+                  title={eraserMode === 'pixel' ? '지우개 (픽셀)' : '지우개 (대상)'}
+                >
+                  <Icon name={eraserMode === 'pixel' ? 'eraser' : 'eraser-stroke'} />
+                </button>
+                {eraserMenu && (
+                  <div className="gn-pop" role="menu" aria-label="지우개 종류">
+                    <button
+                      role="menuitemradio"
+                      aria-checked={eraserMode === 'pixel'}
+                      className={eraserMode === 'pixel' ? 'on' : ''}
+                      onClick={() => {
+                        setEraserMode('pixel');
+                        setEraserMenu(false);
+                      }}
+                    >
+                      <Icon name="eraser" size={20} />
+                      <span>
+                        <strong>픽셀 지우개</strong>
+                        <small>닿은 부분만 지워요</small>
+                      </span>
+                      {eraserMode === 'pixel' && <Icon name="check" size={18} />}
+                    </button>
+                    <button
+                      role="menuitemradio"
+                      aria-checked={eraserMode === 'stroke'}
+                      className={eraserMode === 'stroke' ? 'on' : ''}
+                      onClick={() => {
+                        setEraserMode('stroke');
+                        setEraserMenu(false);
+                      }}
+                    >
+                      <Icon name="eraser-stroke" size={20} />
+                      <span>
+                        <strong>대상 지우개</strong>
+                        <small>닿은 획을 통째로 지워요</small>
+                      </span>
+                      {eraserMode === 'stroke' && <Icon name="check" size={18} />}
+                    </button>
+                  </div>
+                )}
+              </span>
+            ) : (
+              <button
+                key={item.key}
+                className={`gn-btn${activeTool === item.key ? ' on' : ''}`}
+                onClick={() => {
+                  setEraserMenu(false);
+                  chooseTool(item.key);
+                }}
+                aria-pressed={activeTool === item.key}
+                aria-label={item.label}
+                title={item.label}
+              >
+                <Icon name={item.key === 'hand' ? 'select' : (item.key as 'pen' | 'highlighter')} />
+              </button>
+            ),
+          )}
           <span className="gn-sep" />
           {shapeButtons.map((item) => (
             <button
@@ -668,6 +1167,19 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
           <button className="gn-btn" onClick={() => goToPage(activePage + 1)} disabled={activePage >= pageCount} aria-label="다음 쪽" title="다음 쪽">
             <Icon name="next" />
           </button>
+          {format === 'note' && (
+            <button
+              className="gn-btn"
+              onClick={() => {
+                handlePageCount(pageCount + 1);
+                window.setTimeout(() => goToPage(pageCount + 1), 80);
+              }}
+              aria-label="쪽 추가"
+              title="쪽 추가"
+            >
+              <Icon name="plus" />
+            </button>
+          )}
           <span className="gn-sep" />
           <button className="gn-btn" onClick={toggleFullscreen} aria-label="전체 화면" title="전체 화면">
             <Icon name="fullscreen" />
@@ -689,17 +1201,23 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
       </div>
 
       <div className="gn-options" aria-label="펜 설정">
+        <span className="toolbar-hint">
+          {handMode
+            ? '끌어서 선택 · 안쪽 끌면 이동 · 모서리로 크기 · Delete 삭제'
+            : tool === 'eraser'
+              ? eraserMode === 'pixel'
+                ? '픽셀 지우개: 닿은 부분만 지워요'
+                : '대상 지우개: 닿은 획을 통째로 지워요'
+              : '펜·마우스로 필기 · 손가락으로 문서 이동 · Ctrl+휠로 확대'}
+        </span>
+        <div className="gn-options-center">
         <div className="tool-group color-picker" aria-label="색상">
-          {COLORS.map((item) => (
+          {(tool === 'highlighter' ? HIGHLIGHT_COLORS : COLORS).map((item) => (
             <button
               key={item}
               className={`color-swatch${color === item ? ' selected' : ''}`}
               style={{ backgroundColor: item }}
-              onClick={() => {
-                setColor(item);
-                setHandMode(false);
-                if (tool === 'eraser') setTool('pen');
-              }}
+              onClick={() => pickColor(item)}
               aria-label={`색상 ${item}`}
               aria-pressed={color === item}
             />
@@ -709,11 +1227,7 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
             <input
               type="color"
               value={color}
-              onChange={(event) => {
-                setColor(event.target.value);
-                setHandMode(false);
-                if (tool === 'eraser') setTool('pen');
-              }}
+              onChange={(event) => pickColor(event.target.value)}
             />
           </label>
         </div>
@@ -732,17 +1246,15 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
           <span
             className="width-preview"
             style={{
-              width: Math.max(4, width / 5),
-              height: Math.max(4, width / 5),
+              width: Math.max(4, (width / 5) * (tool === 'highlighter' ? HIGHLIGHTER_SCALE : 1)),
+              height: Math.max(4, (width / 5) * (tool === 'highlighter' ? HIGHLIGHTER_SCALE : 1)),
               background: tool === 'eraser' ? '#cbd5e1' : color,
               opacity: tool === 'highlighter' ? 0.4 : 1,
             }}
             aria-hidden="true"
           />
         </label>
-        <span className="toolbar-hint">
-          {handMode ? '이동 모드: 끌어서 화면을 옮겨요' : '펜·마우스로 필기 · 손가락으로 문서 이동 · Ctrl+휠로 확대'}
-        </span>
+        </div>
         <span className="page-summary">
           {paragraphCount}개 단락 · {strokes.length}개 획
         </span>
@@ -762,6 +1274,8 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
             activePage={activePage}
             board={board}
             documentName={document.name}
+            paper={document.paper}
+            orientation={document.orientation}
             onSelect={goToPage}
           />
         )}
@@ -769,12 +1283,24 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
         <div
           className="document-reading-stage"
           ref={stageRef}
-          onPointerDown={startPan}
-          onPointerMove={movePan}
-          onPointerUp={endPan}
-          onPointerCancel={endPan}
         >
-          {format === 'pdf' ? (
+          {format === 'note' ? (
+            <NotePages
+              pageCount={pageCount}
+              board={board}
+              activePage={activePage}
+              playhead={playbackHead}
+              isAnimating={isAnimating}
+              tool={tool}
+              zoom={zoom}
+              paper={document.paper}
+              orientation={document.orientation}
+              onActivePage={handleActivePage}
+              onDrawStart={onDrawStart}
+              onDrawMove={onDrawMove}
+              onDrawEnd={onDrawEnd}
+            />
+          ) : format === 'pdf' ? (
             pdf ? (
               <PdfDocumentPages
                 document={pdf}
@@ -887,3 +1413,4 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
     </section>
   );
 }
+

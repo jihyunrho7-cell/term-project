@@ -1,5 +1,8 @@
 export type Tool = 'pen' | 'highlighter' | 'eraser';
-export type DocumentFormat = 'pdf' | 'doc' | 'docx' | 'ppt' | 'pptx' | 'hwp' | 'hwpx';
+export type DocumentFormat = 'pdf' | 'doc' | 'docx' | 'ppt' | 'pptx' | 'hwp' | 'hwpx' | 'note';
+
+export type PaperKind = 'blank' | 'dotted' | 'lined-narrow' | 'lined-wide' | 'grid' | 'cornell' | 'legal';
+export type Orientation = 'portrait' | 'landscape';
 
 export type Point = {
   x: number;
@@ -30,6 +33,9 @@ export type DocumentRecord = {
   format: DocumentFormat;
   fingerprint: string;
   file: Blob;
+  paper?: PaperKind;
+  orientation?: Orientation;
+  cover?: string;
   createdAt: string;
   updatedAt: string;
 };

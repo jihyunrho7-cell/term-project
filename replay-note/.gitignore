@@ -2,3 +2,7 @@ node_modules
 dist
 *.local
 .DS_Store
+
+# 빌드 때 자동 생성되는 뷰어 자산
+public/vendor/
+public/flyfish-viewer-assets.json

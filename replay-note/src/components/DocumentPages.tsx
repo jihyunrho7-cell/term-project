@@ -1,12 +1,16 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import FileViewer from '@file-viewer/react';
 import hangulWorkerUrl from '@file-viewer/renderer-hangul/worker/hangul.worker.js?url';
-import type { Board, DocumentFormat, Stroke, Tool } from '../types';
+import type { Board, DocumentFormat, Orientation, PaperKind, Stroke, Tool } from '../types';
 import { redrawPage } from '../utils/drawing';
 import type { PdfDocument } from '../utils/pdf';
 import { documentPageSelector } from '../utils/document';
+import { pageAspect, paperStyle } from '../utils/paper';
 
-export type InkPointer = Pick<PointerEvent, 'pointerId' | 'pointerType' | 'pressure' | 'clientX' | 'clientY'>;
+export type InkPointer = Pick<
+  PointerEvent,
+  'pointerId' | 'pointerType' | 'pressure' | 'clientX' | 'clientY' | 'shiftKey'
+>;
 
 const OFFICE_VIEWER_OPTIONS = {
   locale: 'ko-KR',
@@ -242,7 +246,7 @@ function PdfPageSurface({
 type OfficeDocumentSurfaceProps = DrawHandlers & {
   file: Blob;
   filename: string;
-  format: Exclude<DocumentFormat, 'pdf'>;
+  format: Exclude<DocumentFormat, 'pdf' | 'note'>;
   board: Board;
   activePage: number;
   playhead: number;
@@ -470,6 +474,171 @@ export function OfficeDocumentSurface({
           />
         )}
       </div>
+    </div>
+  );
+}
+
+type NotePagesProps = DrawHandlers & {
+  pageCount: number;
+  board: Board;
+  activePage: number;
+  playhead: number;
+  isAnimating: boolean;
+  tool: Tool;
+  zoom: number;
+  paper: PaperKind | undefined;
+  orientation: Orientation | undefined;
+  onActivePage: (pageNumber: number) => void;
+};
+
+/** 문서 없이 쓰는 빈 노트. 종이 무늬 위에 같은 방식으로 필기하고 기록한다. */
+export function NotePages({
+  pageCount,
+  board,
+  activePage,
+  playhead,
+  isAnimating,
+  tool,
+  zoom,
+  paper,
+  orientation,
+  onActivePage,
+  onDrawStart,
+  onDrawMove,
+  onDrawEnd,
+}: NotePagesProps) {
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [stageWidth, setStageWidth] = useState(900);
+  const ratios = useRef(new Map<number, number>());
+  const activePageRef = useRef(activePage);
+  activePageRef.current = activePage;
+
+  useEffect(() => {
+    const stage = rootRef.current?.closest<HTMLElement>('.document-reading-stage');
+    if (!stage) return undefined;
+    const update = () => setStageWidth(stage.clientWidth);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(stage);
+    return () => observer.disconnect();
+  }, []);
+
+  const handleVisibility = useCallback((pageNumber: number, ratio: number) => {
+    ratios.current.set(pageNumber, ratio);
+    const mostVisible = [...ratios.current.entries()].reduce(
+      (best, entry) => (entry[1] > best[1] ? entry : best),
+      [activePageRef.current, 0],
+    )[0];
+    if (mostVisible > 0) {
+      activePageRef.current = mostVisible;
+      onActivePage(mostVisible);
+    }
+  }, [onActivePage]);
+
+  const maxWidth = orientation === 'landscape' ? 1100 : 820;
+  const fitWidth = Math.max(280, Math.min(stageWidth - 48, maxWidth));
+  const width = fitWidth * zoom;
+  const height = width * pageAspect(orientation);
+
+  return (
+    <div className="document-pages pdf-document-pages" ref={rootRef}>
+      {Array.from({ length: pageCount }, (_, index) => {
+        const pageNumber = index + 1;
+        const page = board.pages.find((item) => item.pageNumber === pageNumber);
+        return (
+          <NotePageSurface
+            key={pageNumber}
+            pageNumber={pageNumber}
+            strokes={page?.strokes ?? []}
+            playhead={pageNumber === activePage && isAnimating ? playhead : undefined}
+            tool={tool}
+            width={width}
+            height={height}
+            paper={paper}
+            onVisibility={handleVisibility}
+            onDrawStart={onDrawStart}
+            onDrawMove={onDrawMove}
+            onDrawEnd={onDrawEnd}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+type NotePageSurfaceProps = DrawHandlers & {
+  pageNumber: number;
+  strokes: Stroke[];
+  playhead?: number;
+  tool: Tool;
+  width: number;
+  height: number;
+  paper: PaperKind | undefined;
+  onVisibility: (pageNumber: number, ratio: number) => void;
+};
+
+function NotePageSurface({
+  pageNumber,
+  strokes,
+  playhead,
+  tool,
+  width,
+  height,
+  paper,
+  onVisibility,
+  onDrawStart,
+  onDrawMove,
+  onDrawEnd,
+}: NotePageSurfaceProps) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const inkRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    const wrapper = wrapRef.current;
+    if (!wrapper) return undefined;
+    const observer = new IntersectionObserver(([entry]) => {
+      onVisibility(pageNumber, entry?.intersectionRatio ?? 0);
+    }, { threshold: [0, 0.2, 0.5, 0.8, 1] });
+    observer.observe(wrapper);
+    return () => {
+      observer.disconnect();
+      onVisibility(pageNumber, 0);
+    };
+  }, [onVisibility, pageNumber]);
+
+  useEffect(() => {
+    const canvas = inkRef.current;
+    if (!canvas) return;
+    const scale = Math.max(
+      0.5,
+      Math.min(window.devicePixelRatio || 1, 2, MAX_CANVAS_SIDE / Math.max(width, height)),
+    );
+    const nextWidth = Math.ceil(width * scale);
+    const nextHeight = Math.ceil(height * scale);
+    if (canvas.width !== nextWidth || canvas.height !== nextHeight) {
+      canvas.width = nextWidth;
+      canvas.height = nextHeight;
+    }
+    redrawPage(canvas, strokes, playhead);
+  }, [height, playhead, strokes, width]);
+
+  return (
+    <div
+      className="pdf-workspace document-page note-page"
+      ref={wrapRef}
+      data-page-number={pageNumber}
+      style={{ width, height, ...paperStyle(paper, width) }}
+    >
+      <canvas
+        ref={inkRef}
+        className={`ink-canvas${tool === 'eraser' ? ' eraser-cursor' : ''}`}
+        style={{ width, height }}
+        onPointerDown={(event) => onDrawStart(event.currentTarget, event, pageNumber)}
+        onPointerMove={(event) => onDrawMove(event.currentTarget, event)}
+        onPointerUp={onDrawEnd}
+        onPointerCancel={onDrawEnd}
+        aria-label={`${pageNumber}쪽 필기 영역`}
+      />
     </div>
   );
 }

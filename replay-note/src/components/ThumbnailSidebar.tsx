@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Board, DocumentFormat, Stroke } from '../types';
+import type { Board, DocumentFormat, Orientation, PaperKind, Stroke } from '../types';
 import { redrawPage } from '../utils/drawing';
 import type { PdfDocument } from '../utils/pdf';
+import { pageAspect, paperStyle } from '../utils/paper';
 
 const THUMB_WIDTH = 150;
 
@@ -12,10 +13,13 @@ type Props = {
   activePage: number;
   board: Board;
   documentName: string;
+  paper?: PaperKind;
+  orientation?: Orientation;
   onSelect: (pageNumber: number) => void;
 };
 
-function defaultAspect(format: DocumentFormat): number {
+function defaultAspect(format: DocumentFormat, orientation?: Orientation): number {
+  if (format === 'note') return pageAspect(orientation);
   return format === 'ppt' || format === 'pptx' ? 9 / 16 : 1.414;
 }
 
@@ -26,6 +30,8 @@ export default function ThumbnailSidebar({
   activePage,
   board,
   documentName,
+  paper,
+  orientation,
   onSelect,
 }: Props) {
   const listRef = useRef<HTMLOListElement>(null);
@@ -53,7 +59,7 @@ export default function ThumbnailSidebar({
                 aria-label={`${pageNumber}쪽으로 이동`}
                 aria-current={pageNumber === activePage ? 'page' : undefined}
               >
-                <Thumbnail pdf={pdf} aspect={defaultAspect(format)} pageNumber={pageNumber} strokes={strokes} />
+                <Thumbnail pdf={pdf} aspect={defaultAspect(format, orientation)} pageNumber={pageNumber} strokes={strokes} paper={format === 'note' ? paper : undefined} usePaper={format === 'note'} />
                 <span className="thumb-number">{pageNumber}</span>
               </button>
             </li>
@@ -69,9 +75,11 @@ type ThumbnailProps = {
   aspect: number;
   pageNumber: number;
   strokes: Stroke[];
+  paper?: PaperKind;
+  usePaper: boolean;
 };
 
-function Thumbnail({ pdf, aspect: initialAspect, pageNumber, strokes }: ThumbnailProps) {
+function Thumbnail({ pdf, aspect: initialAspect, pageNumber, strokes, paper, usePaper }: ThumbnailProps) {
   const holderRef = useRef<HTMLDivElement>(null);
   const pageCanvasRef = useRef<HTMLCanvasElement>(null);
   const inkCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -130,7 +138,7 @@ function Thumbnail({ pdf, aspect: initialAspect, pageNumber, strokes }: Thumbnai
   }, [aspect, strokes]);
 
   return (
-    <div className="thumb-page" ref={holderRef} style={{ aspectRatio: `1 / ${aspect}` }}>
+    <div className="thumb-page" ref={holderRef} style={{ aspectRatio: `1 / ${aspect}`, ...(usePaper ? paperStyle(paper, THUMB_WIDTH) : {}) }}>
       <canvas ref={pageCanvasRef} className="thumb-canvas" />
       <canvas ref={inkCanvasRef} className="thumb-canvas thumb-ink" />
     </div>

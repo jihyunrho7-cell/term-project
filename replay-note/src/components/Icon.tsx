@@ -19,7 +19,15 @@ export type IconName =
   | 'fullscreen'
   | 'panel'
   | 'save'
-  | 'play';
+  | 'play'
+  | 'plus'
+  | 'notebook'
+  | 'import'
+  | 'trash'
+  | 'folder'
+  | 'check'
+  | 'eraser-stroke'
+  | 'select';
 
 const PATHS: Record<IconName, ReactNode> = {
   home: (
@@ -110,6 +118,48 @@ const PATHS: Record<IconName, ReactNode> = {
     </>
   ),
   play: <polygon points="6 3 20 12 6 21 6 3" />,
+  plus: (
+    <>
+      <path d="M12 5v14" />
+      <path d="M5 12h14" />
+    </>
+  ),
+  notebook: (
+    <>
+      <rect x="5" y="3" width="14" height="18" rx="2" />
+      <path d="M9 3v18" />
+      <path d="M12.5 8h3.5" />
+    </>
+  ),
+  import: (
+    <>
+      <path d="M12 3v12" />
+      <path d="m7 10 5 5 5-5" />
+      <path d="M5 21h14" />
+    </>
+  ),
+  trash: (
+    <>
+      <path d="M3 6h18" />
+      <path d="M8 6V4h8v2" />
+      <path d="m6 6 1 14h10l1-14" />
+    </>
+  ),
+  folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />,
+  check: <path d="m5 12 5 5L20 7" />,
+  select: (
+    <>
+      <path d="M4 4h3M10 4h3M17 4h3v3M20 10v3M4 10v3M4 17v3h3M10 20h3" strokeDasharray="0.1 0" />
+      <path d="m12 12 8 3-3.2 1.4L15 20z" />
+    </>
+  ),
+  'eraser-stroke': (
+    <>
+      <path d="M3 16c3-9 5 3 8-3s4-3 6-6" />
+      <path d="m14 15 6 6" />
+      <path d="m20 15-6 6" />
+    </>
+  ),
 };
 
 export default function Icon({ name, size = 22 }: { name: IconName; size?: number }) {
