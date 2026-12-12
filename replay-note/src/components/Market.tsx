@@ -33,6 +33,27 @@ const SAMPLES: Sample[] = [
   { id: 'p9', title: '과목별 공부 시간표', seller: '예시 디자이너 I', price: 5000, likes: 16, category: 'study', layout: 'planner', tag: '시간표', from: '#e8f1e0', to: '#cfe3bc', accent: '#55822f' },
 ];
 
+type TabKey = 'home' | Category | 'fav';
+
+const LIKES_KEY = 't-note-market-likes';
+
+function loadLikes(): Set<string> {
+  try {
+    const raw = localStorage.getItem(LIKES_KEY);
+    return new Set(raw ? (JSON.parse(raw) as string[]) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function HeartIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+      <path d="M12 21s-7.5-4.6-9.6-9.2C1 8.6 2.8 5 6.2 5c2 0 3.5 1.1 4.3 2.6h3C14.3 6.1 15.8 5 17.8 5c3.4 0 5.2 3.6 3.8 6.8C19.5 16.4 12 21 12 21z" />
+    </svg>
+  );
+}
+
 const TABS: { key: 'home' | Category; label: string }[] = [
   { key: 'home', label: '홈' },
   { key: 'work', label: '업무' },
@@ -63,14 +84,14 @@ function Thumb({ item }: { item: Sample }) {
 
 export default function Market() {
   const [mode, setMode] = useState<'browse' | 'sell'>('browse');
-  const [tab, setTab] = useState<'home' | Category>('home');
+  const [tab, setTab] = useState<TabKey>('home');
   const [query, setQuery] = useState('');
-  const [liked, setLiked] = useState<Set<string>>(new Set());
+  const [liked, setLiked] = useState<Set<string>>(loadLikes);
 
   const keyword = query.trim().toLowerCase();
   const filtered = SAMPLES.filter(
     (item) =>
-      (tab === 'home' || item.category === tab) &&
+      (tab === 'home' || (tab === 'fav' ? liked.has(item.id) : item.category === tab)) &&
       (!keyword || `${item.title} ${item.tag} ${item.seller}`.toLowerCase().includes(keyword)),
   );
   const flat = tab !== 'home' || keyword !== '';
@@ -80,6 +101,7 @@ export default function Market() {
       const next = new Set(current);
       if (next.has(id)) next.delete(id);
       else next.add(id);
+      localStorage.setItem(LIKES_KEY, JSON.stringify([...next]));
       return next;
     });
   }
@@ -94,7 +116,7 @@ export default function Market() {
           aria-label={`${item.title} 즐겨찾기`}
           aria-pressed={liked.has(item.id)}
         >
-          ♥
+          <HeartIcon />
         </button>
       </div>
       <p className="mk-seller">{item.seller}</p>
@@ -155,10 +177,18 @@ export default function Market() {
                 {item.label}
               </button>
             ))}
+            <button
+              role="tab"
+              aria-selected={tab === 'fav'}
+              className={`mk-fav${tab === 'fav' ? ' on' : ''}`}
+              onClick={() => setTab('fav')}
+            >
+              <HeartIcon /> 즐겨찾기 {liked.size > 0 && <b>{liked.size}</b>}
+            </button>
           </div>
 
           {filtered.length === 0 ? (
-            <p className="empty">조건에 맞는 템플릿이 없어요.</p>
+            <p className="empty">{tab === 'fav' && !keyword ? '하트를 누른 템플릿이 여기에 모여요.' : '조건에 맞는 템플릿이 없어요.'}</p>
           ) : flat ? (
             <ul className="mk-row wrap">{filtered.map(card)}</ul>
           ) : (

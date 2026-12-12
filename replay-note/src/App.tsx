@@ -3,8 +3,10 @@ import Editor from './components/Editor';
 import Landing from './components/Landing';
 import Library from './components/Library';
 import Logo from './components/Logo';
+import LoginDialog from './components/LoginDialog';
 import SiteNav from './components/SiteNav';
 import type { Board, DocumentRecord } from './types';
+import { currentUser, loginWith, logout, type Provider, type User } from './utils/auth';
 
 type View =
   | { name: 'landing' }
@@ -13,10 +15,21 @@ type View =
 
 export default function App() {
   const [view, setView] = useState<View>({ name: 'landing' });
+  const [user, setUser] = useState<User | null>(() => currentUser());
+  const [loginOpen, setLoginOpen] = useState(false);
 
   const goLibrary = () => setView({ name: 'library' });
   const goLanding = () => setView({ name: 'landing' });
   const inEditor = view.name === 'editor';
+  const handleLogin = (provider: Provider) => {
+    setUser(loginWith(provider));
+    setLoginOpen(false);
+    goLibrary();
+  };
+  const handleLogout = () => {
+    logout();
+    setUser(null);
+  };
 
   return (
     <>
@@ -30,7 +43,12 @@ export default function App() {
               <Logo size={30} />
               T.note
             </button>
-            <SiteNav onStart={goLibrary} onMarket={() => setView({ name: 'library', section: 'market' })} />
+            <SiteNav
+              user={user}
+              onLogin={() => setLoginOpen(true)}
+              onLogout={handleLogout}
+              onStart={goLibrary}
+              onMarket={() => setView({ name: 'library', section: 'market' })} />
           </div>
         </header>
       )}
@@ -43,6 +61,9 @@ export default function App() {
         {view.name === 'library' && (
           <Library
             initialSection={view.section}
+            user={user}
+            onLogin={() => setLoginOpen(true)}
+            onLogout={handleLogout}
             onHome={goLanding}
             onOpen={(board, document) => setView({ name: 'editor', board, document })}
           />
@@ -62,6 +83,16 @@ export default function App() {
           <p>T.note · 원본 문서는 그대로, 필기 과정은 자동으로</p>
           <p>문서와 필기는 이 기기에만 저장됩니다. · 노지현 (20261325) · 기말 대체 과제</p>
         </footer>
+      )}
+      {loginOpen && (
+        <LoginDialog
+          onClose={() => setLoginOpen(false)}
+          onLogin={handleLogin}
+          onGuest={() => {
+            setLoginOpen(false);
+            goLibrary();
+          }}
+        />
       )}
     </>
   );

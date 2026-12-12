@@ -14,6 +14,7 @@ import {
   saveDocument,
   saveFolder,
 } from '../utils/storage';
+import type { User } from '../utils/auth';
 import Icon from './Icon';
 import Logo from './Logo';
 import Market from './Market';
@@ -22,6 +23,9 @@ type Props = {
   onOpen: (board: Board, document: DocumentRecord) => void;
   onHome: () => void;
   initialSection?: 'market';
+  user: User | null;
+  onLogin: () => void;
+  onLogout: () => void;
 };
 
 const MAX_FILE_SIZE = 100 * 1024 * 1024;
@@ -42,7 +46,7 @@ function formatDate(value: string): string {
   });
 }
 
-export default function Library({ onOpen, onHome, initialSection }: Props) {
+export default function Library({ onOpen, onHome, initialSection, user, onLogin, onLogout }: Props) {
   const [documents, setDocuments] = useState<DocumentRecord[]>([]);
   const [boards, setBoards] = useState<Board[]>([]);
   const [folders, setFolders] = useState<Folder[]>([]);
@@ -298,6 +302,10 @@ export default function Library({ onOpen, onHome, initialSection }: Props) {
             소개 화면
           </button>
         </nav>
+        <div className="lib-account">
+          <strong>{user ? user.name : '비회원으로 사용 중'}</strong>
+          <button onClick={user ? onLogout : onLogin}>{user ? '로그아웃' : '로그인 · 회원가입'}</button>
+        </div>
         <p className="lib-side-note">문서와 필기는 이 기기에만 저장돼요.</p>
       </aside>
 

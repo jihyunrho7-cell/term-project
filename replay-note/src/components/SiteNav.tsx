@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import type { User } from '../utils/auth';
 import Icon, { type IconName } from './Icon';
 
 type Item = { icon?: IconName; label: string; desc?: string; target: string };
@@ -71,11 +72,14 @@ const MENUS: Menu[] = [
 ];
 
 type Props = {
+  user: User | null;
+  onLogin: () => void;
+  onLogout: () => void;
   onStart: () => void;
   onMarket: () => void;
 };
 
-export default function SiteNav({ onStart, onMarket }: Props) {
+export default function SiteNav({ user, onLogin, onLogout, onStart, onMarket }: Props) {
   const [open, setOpen] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -127,6 +131,15 @@ export default function SiteNav({ onStart, onMarket }: Props) {
               <span className="snav-caret" aria-hidden="true" />
             </button>
           ),
+        )}
+        {user ? (
+          <button className="snav-link" onClick={onLogout} title="로그아웃" onMouseEnter={() => setOpen(null)}>
+            {user.name} · 로그아웃
+          </button>
+        ) : (
+          <button className="snav-link" onClick={onLogin} onMouseEnter={() => setOpen(null)}>
+            로그인
+          </button>
         )}
         <button className="hdr-cta" onClick={onStart}>
           무료로 시작하기
