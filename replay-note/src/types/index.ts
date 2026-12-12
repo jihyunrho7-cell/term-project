@@ -1,18 +1,43 @@
-export type Point = { x: number; y: number; t: number };
+export type Tool = 'pen' | 'highlighter' | 'eraser';
 
-export type Tool = 'pen' | 'eraser';
+export type Point = {
+  x: number;
+  y: number;
+  t: number;
+  pressure: number;
+};
 
 export type Stroke = {
+  id: string;
   tool: Tool;
   color: string;
   width: number;
+  paragraph: number;
   points: Point[];
+};
+
+export type BoardPage = {
+  pageNumber: number;
+  strokes: Stroke[];
+};
+
+export type DocumentRecord = {
+  id: string;
+  name: string;
+  size: number;
+  pageCount: number;
+  fingerprint: string;
+  file: Blob;
+  createdAt: string;
+  updatedAt: string;
 };
 
 export type Board = {
   id: string;
+  documentId: string;
   title: string;
-  strokes: Stroke[];
+  pages: BoardPage[];
   createdAt: string;
   updatedAt: string;
+  savedAt: string | null;
 };

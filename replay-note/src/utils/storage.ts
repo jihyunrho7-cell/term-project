@@ -1,35 +1,115 @@
-import type { Board } from '../types';
+import type { Board, DocumentRecord } from '../types';
 
-const BOARDS_KEY = 'replaynote.boards';
+const DATABASE_NAME = 't-note';
+const DATABASE_VERSION = 1;
+const DOCUMENTS_STORE = 'documents';
+const BOARDS_STORE = 'boards';
 
-export function loadBoards(): Board[] {
-  try {
-    const raw = localStorage.getItem(BOARDS_KEY);
-    return raw ? (JSON.parse(raw) as Board[]) : [];
-  } catch {
-    // 손상된 데이터면 빈 목록으로 시작 (NFR-07)
-    return [];
+let databasePromise: Promise<IDBDatabase> | null = null;
+
+function openDatabase(): Promise<IDBDatabase> {
+  if (databasePromise) return databasePromise;
+  if (!('indexedDB' in window)) {
+    return Promise.reject(new Error('이 브라우저는 로컬 저장소를 지원하지 않습니다.'));
   }
+
+  databasePromise = new Promise((resolve, reject) => {
+    const request = indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
+    request.onupgradeneeded = () => {
+      const database = request.result;
+      if (!database.objectStoreNames.contains(DOCUMENTS_STORE)) {
+        database.createObjectStore(DOCUMENTS_STORE, { keyPath: 'id' });
+      }
+      if (!database.objectStoreNames.contains(BOARDS_STORE)) {
+        const boards = database.createObjectStore(BOARDS_STORE, { keyPath: 'id' });
+        boards.createIndex('documentId', 'documentId', { unique: false });
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => {
+      databasePromise = null;
+      reject(request.error ?? new Error('로컬 저장소를 열지 못했습니다.'));
+    };
+    request.onblocked = () => {
+      databasePromise = null;
+      reject(new Error('다른 탭에서 저장소를 사용 중입니다. 다른 탭을 닫고 다시 시도해 주세요.'));
+    };
+  });
+  return databasePromise;
 }
 
-/** 저장 성공 시 true, 용량 초과 등 실패 시 false */
-export function saveBoards(boards: Board[]): boolean {
-  try {
-    localStorage.setItem(BOARDS_KEY, JSON.stringify(boards));
-    return true;
-  } catch {
-    return false;
-  }
+function requestResult<T>(request: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error ?? new Error('저장소 요청에 실패했습니다.'));
+  });
 }
 
-export function upsertBoard(board: Board): boolean {
-  const boards = loadBoards();
-  const i = boards.findIndex((b) => b.id === board.id);
-  if (i >= 0) boards[i] = board;
-  else boards.push(board);
-  return saveBoards(boards);
+async function getAll<T>(storeName: string): Promise<T[]> {
+  const database = await openDatabase();
+  const transaction = database.transaction(storeName, 'readonly');
+  return requestResult(transaction.objectStore(storeName).getAll());
 }
 
-export function deleteBoard(id: string): boolean {
-  return saveBoards(loadBoards().filter((b) => b.id !== id));
+async function put<T>(storeName: string, value: T): Promise<void> {
+  const database = await openDatabase();
+  const transaction = database.transaction(storeName, 'readwrite');
+  transaction.objectStore(storeName).put(value);
+  await new Promise<void>((resolve, reject) => {
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error ?? new Error('저장하지 못했습니다.'));
+    transaction.onabort = () => reject(transaction.error ?? new Error('저장이 취소되었습니다.'));
+  });
+}
+
+export async function loadDocuments(): Promise<DocumentRecord[]> {
+  return (await getAll<DocumentRecord>(DOCUMENTS_STORE)).sort((a, b) =>
+    b.updatedAt.localeCompare(a.updatedAt),
+  );
+}
+
+export async function loadBoards(documentId?: string): Promise<Board[]> {
+  const boards = await getAll<Board>(BOARDS_STORE);
+  return boards
+    .filter((board) => documentId === undefined || board.documentId === documentId)
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+export async function saveDocument(document: DocumentRecord): Promise<void> {
+  await put(DOCUMENTS_STORE, document);
+}
+
+export async function saveBoard(board: Board): Promise<void> {
+  await put(BOARDS_STORE, board);
+}
+
+export async function deleteBoard(id: string): Promise<void> {
+  const database = await openDatabase();
+  const transaction = database.transaction(BOARDS_STORE, 'readwrite');
+  transaction.objectStore(BOARDS_STORE).delete(id);
+  await new Promise<void>((resolve, reject) => {
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error ?? new Error('판을 삭제하지 못했습니다.'));
+    transaction.onabort = () => reject(transaction.error ?? new Error('삭제가 취소되었습니다.'));
+  });
+}
+
+export async function deleteDocument(id: string): Promise<void> {
+  const database = await openDatabase();
+  const transaction = database.transaction([DOCUMENTS_STORE, BOARDS_STORE], 'readwrite');
+  transaction.objectStore(DOCUMENTS_STORE).delete(id);
+  const boardStore = transaction.objectStore(BOARDS_STORE);
+  const boardRequest = boardStore.index('documentId').openKeyCursor(IDBKeyRange.only(id));
+  boardRequest.onsuccess = () => {
+    const cursor = boardRequest.result;
+    if (cursor) {
+      boardStore.delete(cursor.primaryKey);
+      cursor.continue();
+    }
+  };
+  await new Promise<void>((resolve, reject) => {
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error ?? new Error('문서를 삭제하지 못했습니다.'));
+    transaction.onabort = () => reject(transaction.error ?? new Error('삭제가 취소되었습니다.'));
+  });
 }
