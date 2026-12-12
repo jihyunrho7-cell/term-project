@@ -32,7 +32,7 @@ export default function App() {
               문서 보관함
             </button>
             <button className="primary" onClick={goLibrary}>
-              PDF 열기
+              문서 열기
             </button>
           </nav>
         </div>
@@ -56,7 +56,7 @@ export default function App() {
       {view.name !== 'editor' && (
         <footer className="site-footer">
           <p>T.note · 원본 문서는 그대로, 필기 과정은 자동으로</p>
-          <p>필기와 PDF는 이 기기에만 저장됩니다.</p>
+          <p>문서와 필기는 이 기기에만 저장됩니다.</p>
         </footer>
       )}
     </>

@@ -1,4 +1,5 @@
 import type { Board, DocumentRecord } from '../types';
+import { documentFormat } from './document';
 
 const DATABASE_NAME = 't-note';
 const DATABASE_VERSION = 1;
@@ -63,9 +64,12 @@ async function put<T>(storeName: string, value: T): Promise<void> {
 }
 
 export async function loadDocuments(): Promise<DocumentRecord[]> {
-  return (await getAll<DocumentRecord>(DOCUMENTS_STORE)).sort((a, b) =>
-    b.updatedAt.localeCompare(a.updatedAt),
-  );
+  return (await getAll<DocumentRecord>(DOCUMENTS_STORE))
+    .map((document) => ({
+      ...document,
+      format: document.format ?? documentFormat(document.name) ?? 'pdf',
+    }))
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
 export async function loadBoards(documentId?: string): Promise<Board[]> {

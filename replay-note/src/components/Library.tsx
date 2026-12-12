@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Board, DocumentRecord } from '../types';
 import { fingerprint, openPdf, pdfErrorMessage } from '../utils/pdf';
+import { documentFormat, documentFormatLabel } from '../utils/document';
 import { deleteBoard, deleteDocument, loadBoards, loadDocuments, saveBoard, saveDocument } from '../utils/storage';
 
 type Props = {
   onOpen: (board: Board, document: DocumentRecord) => void;
 };
 
-const MAX_PDF_SIZE = 100 * 1024 * 1024;
+const MAX_FILE_SIZE = 100 * 1024 * 1024;
+const ACCEPTED_FORMATS = '.pdf,.doc,.docx,.ppt,.pptx,.hwp,.hwpx';
 
 function messageFrom(error: unknown): string {
   return error instanceof Error ? error.message : '요청을 처리하지 못했습니다.';
@@ -45,8 +47,8 @@ export default function Library({ onOpen }: Props) {
       const board: Board = {
         id: crypto.randomUUID(),
         documentId: document.id,
-        title: `${document.name.replace(/\.pdf$/i, '')} 판`,
-        pages: Array.from({ length: document.pageCount }, (_, index) => ({
+        title: `${document.name.replace(/\.[^.]+$/, '')} 판`,
+        pages: Array.from({ length: Math.max(1, document.pageCount) }, (_, index) => ({
           pageNumber: index + 1,
           strokes: [],
         })),
@@ -61,15 +63,14 @@ export default function Library({ onOpen }: Props) {
     }
   }
 
-  async function importPdf(file: File) {
+  async function importDocument(file: File) {
     setWorking(true);
     setError('');
     try {
-      if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
-        throw new Error('PDF 파일만 가져올 수 있습니다.');
-      }
-      if (file.size === 0 || file.size > MAX_PDF_SIZE) {
-        throw new Error('PDF 파일은 0보다 크고 100MB 이하여야 합니다.');
+      const format = documentFormat(file.name);
+      if (!format) throw new Error('PDF, Word, PowerPoint, HWP 파일만 가져올 수 있습니다.');
+      if (file.size === 0 || file.size > MAX_FILE_SIZE) {
+        throw new Error('문서 파일은 0보다 크고 100MB 이하여야 합니다.');
       }
 
       const fileFingerprint = await fingerprint(file);
@@ -79,17 +80,21 @@ export default function Library({ onOpen }: Props) {
         return;
       }
 
-      const pdf = await openPdf(file);
-      const pageCount = pdf.numPages;
-      await pdf.destroy();
+      let pageCount = 0;
+      if (format === 'pdf') {
+        const pdf = await openPdf(file);
+        pageCount = pdf.numPages;
+        await pdf.destroy();
+      }
       const now = new Date().toISOString();
       const document: DocumentRecord = {
         id: crypto.randomUUID(),
         name: file.name,
         size: file.size,
         pageCount,
+        format,
         fingerprint: fileFingerprint,
-        file: file.slice(0, file.size, 'application/pdf'),
+        file: file.slice(0, file.size, file.type),
         createdAt: now,
         updatedAt: now,
       };
@@ -127,7 +132,7 @@ export default function Library({ onOpen }: Props) {
   async function handleOpen(board: Board, documentId: string) {
     try {
       const document = documents.find((item) => item.id === documentId);
-      if (!document) throw new Error('원본 PDF를 찾을 수 없습니다. 문서를 다시 가져와 주세요.');
+      if (!document) throw new Error('원본 문서를 찾을 수 없습니다. 문서를 다시 가져와 주세요.');
       onOpen(board, document);
     } catch (reason) {
       setError(messageFrom(reason));
@@ -140,23 +145,23 @@ export default function Library({ onOpen }: Props) {
         <div>
           <p className="eyebrow">내 기기에 저장</p>
           <h2>문서 보관함</h2>
-          <p className="muted">PDF 원본은 그대로 보관하고, 판은 문서 위에 따로 저장합니다.</p>
+          <p className="muted">문서 원본은 그대로 보관하고, 필기는 문서 위에 따로 저장합니다.</p>
         </div>
         <div>
           <input
             ref={fileInputRef}
             className="visually-hidden"
             type="file"
-            accept="application/pdf,.pdf"
-            aria-label="PDF 파일 선택"
+            accept={ACCEPTED_FORMATS}
+            aria-label="문서 파일 선택"
             onChange={(event) => {
               const file = event.currentTarget.files?.[0];
               event.currentTarget.value = '';
-              if (file) void importPdf(file);
+              if (file) void importDocument(file);
             }}
           />
           <button className="primary" onClick={() => fileInputRef.current?.click()} disabled={working}>
-            {working ? 'PDF 여는 중…' : '+ PDF 가져오기'}
+            {working ? '문서 여는 중…' : '+ 문서 가져오기'}
           </button>
         </div>
       </div>
@@ -166,11 +171,11 @@ export default function Library({ onOpen }: Props) {
         <p className="empty">보관함을 불러오는 중…</p>
       ) : documents.length === 0 ? (
         <div className="empty-state">
-          <div className="empty-icon" aria-hidden="true">PDF</div>
+          <div className="empty-icon" aria-hidden="true">문서</div>
           <h3>첫 문서를 가져와 보세요</h3>
-          <p>문서를 이 기기에 저장하고, 페이지마다 투명한 판을 만들어 필기할 수 있어요.</p>
+          <p>PDF, Word, PowerPoint, 한글 문서를 이 기기에 저장하고, 문서 위에 필기할 수 있어요.</p>
           <button className="primary" onClick={() => fileInputRef.current?.click()} disabled={working}>
-            PDF 가져오기
+            문서 가져오기
           </button>
         </div>
       ) : (
@@ -180,10 +185,15 @@ export default function Library({ onOpen }: Props) {
             return (
               <article className="document-card" key={document.id}>
                 <div className="document-card-heading">
-                  <div className="document-icon" aria-hidden="true">PDF</div>
+                  <div className={`document-icon document-icon-${document.format}`} aria-hidden="true">
+                    {documentFormatLabel(document.format)}
+                  </div>
                   <div className="document-meta">
                     <h3 title={document.name}>{document.name}</h3>
-                    <p>{document.pageCount}쪽 · {(document.size / (1024 * 1024)).toFixed(1)} MB</p>
+                    <p>
+                      {document.pageCount > 0 ? `${document.pageCount}쪽 · ` : ''}
+                      {(document.size / (1024 * 1024)).toFixed(1)} MB
+                    </p>
                   </div>
                   <button className="danger" onClick={() => void handleDeleteDocument(document)}>
                     문서 삭제

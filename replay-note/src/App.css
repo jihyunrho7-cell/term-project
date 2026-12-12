@@ -416,6 +416,27 @@ button.active {
   font-weight: 800;
 }
 
+.document-icon-doc,
+.document-icon-docx {
+  border-color: #bfdbfe;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.document-icon-ppt,
+.document-icon-pptx {
+  border-color: #fed7aa;
+  background: #fff7ed;
+  color: #c2410c;
+}
+
+.document-icon-hwp,
+.document-icon-hwpx {
+  border-color: #fecaca;
+  background: #fff1f2;
+  color: #be123c;
+}
+
 .board-list {
   display: grid;
   gap: 6px;
@@ -636,6 +657,149 @@ button.active {
   background: #fff;
 }
 
+.editor-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 250px;
+  align-items: start;
+  gap: 16px;
+}
+
+.editor-document-column {
+  min-width: 0;
+}
+
+.document-reading-stage {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid #dbe3ec;
+  border-radius: 12px;
+  background: #e9eef5;
+}
+
+.document-pages {
+  min-width: 0;
+}
+
+.pdf-document-pages {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+}
+
+.document-page {
+  flex: none;
+  margin: 0 auto;
+}
+
+.pdf-workspace.document-page {
+  max-width: 100%;
+}
+
+.office-stage {
+  max-height: calc(100vh - 220px);
+  min-height: 65vh;
+  overflow: auto;
+}
+
+.office-viewer {
+  width: 100%;
+  height: 75vh;
+  min-height: 560px;
+}
+
+.office-viewer > div {
+  width: 100%;
+  height: 100%;
+}
+
+.office-viewer .file-viewer-web-toolbar {
+  display: none !important;
+}
+
+.page-summary {
+  margin: 10px 0 0;
+  color: #64748b;
+  font-size: 0.9rem;
+  text-align: right;
+}
+
+.playback-panel {
+  position: sticky;
+  top: 100px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 12px;
+}
+
+.playback-panel h3,
+.playback-panel p {
+  margin: 0;
+}
+
+.playback-buttons,
+.playback-speeds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.playback-speeds button {
+  flex: 1;
+}
+
+.timeline-label {
+  margin: 0;
+  color: #64748b;
+  font-size: 0.85rem;
+}
+
+.timeline-segments {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+  max-height: 36vh;
+  overflow: auto;
+}
+
+.timeline-segment {
+  min-width: 0;
+  padding: 6px 4px;
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.timeline-segment.completed {
+  border-color: #93c5fd;
+  background: #dbeafe;
+  color: #1e40af;
+}
+
+.timeline-segment.current {
+  border-color: #2563eb;
+  background: #2563eb;
+  color: #fff;
+}
+
+.playback-progress {
+  display: block;
+  width: 100%;
+}
+
+.playback-progress input {
+  width: 100%;
+  accent-color: #2563eb;
+}
+
+.playback-time {
+  color: #64748b;
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
 .playback-buttons {
   display: flex;
   align-items: center;
@@ -701,6 +865,36 @@ button.active {
 
   .pdf-stage {
     padding: 5px;
+  }
+
+  .document-reading-stage {
+    padding: 5px;
+  }
+
+  .editor-layout {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .playback-panel {
+    position: static;
+    order: -1;
+    width: 100%;
+    box-sizing: border-box;
+  }
+
+  .timeline-segments {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    max-height: 24vh;
+  }
+
+  .office-stage {
+    min-height: 55vh;
+  }
+
+  .office-viewer {
+    height: 65vh;
+    min-height: 420px;
   }
 
   .page-summary {

@@ -1,0 +1,452 @@
+import { useCallback, useEffect, useRef } from 'react';
+import FileViewer from '@file-viewer/react';
+import hangulWorkerUrl from '@file-viewer/renderer-hangul/worker/hangul.worker.js?url';
+import type { Board, DocumentFormat, Stroke, Tool } from '../types';
+import { redrawPage } from '../utils/drawing';
+import type { PdfDocument } from '../utils/pdf';
+import { documentPageSelector } from '../utils/document';
+
+export type InkPointer = Pick<PointerEvent, 'pointerId' | 'pointerType' | 'pressure' | 'clientX' | 'clientY'>;
+
+const OFFICE_VIEWER_OPTIONS = {
+  locale: 'ko-KR',
+  styleIsolation: 'none',
+  toolbar: false,
+  docx: { visualPagination: true },
+  hangul: { workerUrl: hangulWorkerUrl },
+} as const;
+
+type DrawHandlers = {
+  onDrawStart: (canvas: HTMLCanvasElement, event: InkPointer, pageNumber: number) => void;
+  onDrawMove: (canvas: HTMLCanvasElement, event: InkPointer) => void;
+  onDrawEnd: () => void;
+};
+
+type PdfDocumentPagesProps = DrawHandlers & {
+  document: PdfDocument;
+  pageCount: number;
+  board: Board;
+  activePage: number;
+  playhead: number;
+  isAnimating: boolean;
+  tool: Tool;
+  onActivePage: (pageNumber: number) => void;
+  onRenderError: (reason: unknown) => void;
+};
+
+export function PdfDocumentPages({
+  document,
+  pageCount,
+  board,
+  activePage,
+  playhead,
+  isAnimating,
+  tool,
+  onActivePage,
+  onRenderError,
+  onDrawStart,
+  onDrawMove,
+  onDrawEnd,
+}: PdfDocumentPagesProps) {
+  const ratios = useRef(new Map<number, number>());
+  const activePageRef = useRef(activePage);
+  activePageRef.current = activePage;
+
+  const handleVisibility = useCallback((pageNumber: number, ratio: number) => {
+    ratios.current.set(pageNumber, ratio);
+    const mostVisible = [...ratios.current.entries()].reduce(
+      (best, entry) => (entry[1] > best[1] ? entry : best),
+      [activePageRef.current, 0],
+    )[0];
+    if (mostVisible > 0) {
+      activePageRef.current = mostVisible;
+      onActivePage(mostVisible);
+    }
+  }, [onActivePage]);
+
+  return (
+    <div className="document-pages pdf-document-pages">
+      {Array.from({ length: pageCount }, (_, index) => {
+        const pageNumber = index + 1;
+        const page = board.pages.find((item) => item.pageNumber === pageNumber);
+        const visiblePlayhead = pageNumber === activePage && isAnimating ? playhead : undefined;
+        return (
+          <PdfPageSurface
+            key={pageNumber}
+            document={document}
+            pageNumber={pageNumber}
+            strokes={page?.strokes ?? []}
+            playhead={visiblePlayhead}
+            tool={tool}
+            onVisibility={handleVisibility}
+            onRenderError={onRenderError}
+            onDrawStart={onDrawStart}
+            onDrawMove={onDrawMove}
+            onDrawEnd={onDrawEnd}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+type PdfPageSurfaceProps = DrawHandlers & {
+  document: PdfDocument;
+  pageNumber: number;
+  strokes: Stroke[];
+  playhead?: number;
+  tool: Tool;
+  onVisibility: (pageNumber: number, ratio: number) => void;
+  onRenderError: (reason: unknown) => void;
+};
+
+function PdfPageSurface({
+  document,
+  pageNumber,
+  strokes,
+  playhead,
+  tool,
+  onVisibility,
+  onRenderError,
+  onDrawStart,
+  onDrawMove,
+  onDrawEnd,
+}: PdfPageSurfaceProps) {
+  const pageWrapRef = useRef<HTMLDivElement>(null);
+  const pdfCanvasRef = useRef<HTMLCanvasElement>(null);
+  const inkCanvasRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    const wrapper = pageWrapRef.current;
+    if (!wrapper) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      onVisibility(pageNumber, entry?.intersectionRatio ?? 0);
+    }, { threshold: [0, 0.2, 0.5, 0.8, 1] });
+    observer.observe(wrapper);
+    return () => {
+      observer.disconnect();
+      onVisibility(pageNumber, 0);
+    };
+  }, [onVisibility, pageNumber]);
+
+  useEffect(() => {
+    const wrapper = pageWrapRef.current;
+    if (!wrapper || !pdfCanvasRef.current || !inkCanvasRef.current) return;
+    let cancelled = false;
+    let isNearViewport = false;
+    let renderTask: { cancel: () => void; promise: Promise<void> } | null = null;
+    let generation = 0;
+    let renderChain: Promise<void> = Promise.resolve();
+
+    const renderPage = () => {
+      const currentGeneration = ++generation;
+      renderTask?.cancel();
+      renderChain = renderChain.catch(() => undefined).then(async () => {
+        if (cancelled || currentGeneration !== generation) return;
+        const page = await document.getPage(pageNumber);
+        if (cancelled || currentGeneration !== generation) return;
+        const base = page.getViewport({ scale: 1 });
+        const availableWidth = Math.max(
+          280,
+          Math.min(wrapper.parentElement?.clientWidth ?? 900, 1100),
+        );
+        const viewport = page.getViewport({ scale: availableWidth / base.width });
+        const outputScale = Math.min(window.devicePixelRatio || 1, 2);
+        const pdfCanvas = pdfCanvasRef.current;
+        const inkCanvas = inkCanvasRef.current;
+        if (!pdfCanvas || !inkCanvas) return;
+
+        pdfCanvas.width = Math.ceil(viewport.width * outputScale);
+        pdfCanvas.height = Math.ceil(viewport.height * outputScale);
+        inkCanvas.width = pdfCanvas.width;
+        inkCanvas.height = pdfCanvas.height;
+        for (const canvas of [pdfCanvas, inkCanvas]) {
+          canvas.style.width = `${viewport.width}px`;
+          canvas.style.height = `${viewport.height}px`;
+        }
+        wrapper.style.width = `${viewport.width}px`;
+        wrapper.style.height = `${viewport.height}px`;
+
+        const context = pdfCanvas.getContext('2d');
+        if (!context) throw new Error('PDF 화면을 준비하지 못했습니다.');
+        const task = page.render({
+          canvasContext: context,
+          viewport,
+          transform: outputScale === 1 ? undefined : [outputScale, 0, 0, outputScale, 0, 0],
+        });
+        renderTask = task;
+        await task.promise;
+        if (renderTask === task) renderTask = null;
+      }).catch((reason: unknown) => {
+        if (reason instanceof Error && reason.name === 'RenderingCancelledException') return;
+        if (!cancelled) onRenderError(reason);
+      });
+    };
+
+    const visibilityObserver = new IntersectionObserver(([entry]) => {
+      isNearViewport = Boolean(entry?.isIntersecting);
+      if (isNearViewport) renderPage();
+    }, { rootMargin: '900px 0px' });
+    visibilityObserver.observe(wrapper);
+    const resizeObserver = new ResizeObserver(() => {
+      if (isNearViewport) renderPage();
+    });
+    if (wrapper.parentElement) resizeObserver.observe(wrapper.parentElement);
+    return () => {
+      cancelled = true;
+      generation += 1;
+      visibilityObserver.disconnect();
+      resizeObserver.disconnect();
+      renderTask?.cancel();
+    };
+  }, [document, onRenderError, pageNumber]);
+
+  useEffect(() => {
+    const canvas = inkCanvasRef.current;
+    if (canvas) redrawPage(canvas, strokes, playhead);
+  }, [playhead, strokes]);
+
+  return (
+    <div className="pdf-workspace document-page" ref={pageWrapRef} data-page-number={pageNumber}>
+      <canvas ref={pdfCanvasRef} className="pdf-canvas" aria-label={`${pageNumber}쪽 문서`} />
+      <canvas
+        ref={inkCanvasRef}
+        className={`ink-canvas${tool === 'eraser' ? ' eraser-cursor' : ''}`}
+        onPointerDown={(event) => onDrawStart(event.currentTarget, event, pageNumber)}
+        onPointerMove={(event) => onDrawMove(event.currentTarget, event)}
+        onPointerUp={onDrawEnd}
+        onPointerCancel={onDrawEnd}
+        aria-label={`${pageNumber}쪽 필기 영역`}
+      />
+    </div>
+  );
+}
+
+type OfficeDocumentSurfaceProps = DrawHandlers & {
+  file: Blob;
+  filename: string;
+  format: Exclude<DocumentFormat, 'pdf'>;
+  board: Board;
+  activePage: number;
+  playhead: number;
+  isAnimating: boolean;
+  tool: Tool;
+  onPageCount: (count: number) => void;
+  onActivePage: (pageNumber: number) => void;
+  onError: (reason: unknown) => void;
+};
+
+export function OfficeDocumentSurface({
+  file,
+  filename,
+  format,
+  board,
+  activePage,
+  playhead,
+  isAnimating,
+  tool,
+  onPageCount,
+  onActivePage,
+  onError,
+  onDrawStart,
+  onDrawMove,
+  onDrawEnd,
+}: OfficeDocumentSurfaceProps) {
+  const viewerRef = useRef<HTMLDivElement>(null);
+  const handlersRef = useRef<DrawHandlers>({ onDrawStart, onDrawMove, onDrawEnd });
+  const stateRef = useRef({ board, activePage, playhead, isAnimating, tool });
+  const pageCountRef = useRef(0);
+  handlersRef.current = { onDrawStart, onDrawMove, onDrawEnd };
+  stateRef.current = { board, activePage, playhead, isAnimating, tool };
+
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer) return;
+    const selector = documentPageSelector(format);
+    let resizeObserver: ResizeObserver | null = null;
+    let frame = 0;
+    let disposed = false;
+    let closeMountedPpt: (() => Promise<void>) | null = null;
+    let closePptRuntime: (() => Promise<void>) | null = null;
+
+    const drawPage = (canvas: HTMLCanvasElement, pageNumber: number) => {
+      const page = stateRef.current.board.pages.find((item) => item.pageNumber === pageNumber);
+      const clippedAt =
+        pageNumber === stateRef.current.activePage && stateRef.current.isAnimating
+          ? stateRef.current.playhead
+          : undefined;
+      redrawPage(canvas, page?.strokes ?? [], clippedAt);
+    };
+
+    const scheduleScan = () => {
+      window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(scan);
+    };
+
+    const updateActivePage = (pages: HTMLElement[]) => {
+      if (!pages.length) return;
+      const bounds = viewer.getBoundingClientRect();
+      const center = bounds.top + Math.min(bounds.height, window.innerHeight) / 2;
+      const nearest = pages.reduce((best, page) => {
+        const rect = page.getBoundingClientRect();
+        return Math.abs(rect.top + rect.height / 2 - center) <
+          Math.abs(best.getBoundingClientRect().top + best.getBoundingClientRect().height / 2 - center)
+          ? page
+          : best;
+      });
+      const pageNumber = Number(nearest.dataset.tnotePageNumber);
+      if (Number.isInteger(pageNumber) && pageNumber > 0) onActivePage(pageNumber);
+    };
+
+    const scan = () => {
+      const pages = Array.from(viewer.querySelectorAll<HTMLElement>(selector));
+      let highestPage = 0;
+      pages.forEach((page, index) => {
+        const indexedPage =
+          page.dataset.slideIndex ??
+          page.dataset.docxPageNumber ??
+          page.dataset.pageIndex ??
+          page.dataset.pageNumber ??
+          page.parentElement?.dataset.slideNumber;
+        const parsedIndex = indexedPage === undefined ? NaN : Number(indexedPage);
+        const pageNumber = Number.isInteger(parsedIndex)
+          ? (page.dataset.slideIndex !== undefined || page.dataset.pageIndex !== undefined
+            ? parsedIndex + 1
+            : parsedIndex)
+          : index + 1;
+        highestPage = Math.max(highestPage, pageNumber);
+        page.dataset.tnotePageNumber = String(pageNumber);
+        if (getComputedStyle(page).position === 'static') page.style.position = 'relative';
+        let canvas = page.querySelector<HTMLCanvasElement>(':scope > .tnote-office-ink');
+        if (!canvas) {
+          canvas = page.ownerDocument.createElement('canvas');
+          canvas.className = `ink-canvas tnote-office-ink${stateRef.current.tool === 'eraser' ? ' eraser-cursor' : ''}`;
+          canvas.setAttribute('aria-label', `${pageNumber}쪽 필기 영역`);
+          Object.assign(canvas.style, {
+            position: 'absolute',
+            inset: '0',
+            width: '100%',
+            height: '100%',
+            zIndex: '20',
+            pointerEvents: 'auto',
+            touchAction: 'pan-y',
+          });
+          canvas.addEventListener('pointerdown', (event) => {
+            handlersRef.current.onDrawStart(canvas!, event, pageNumber);
+          });
+          canvas.addEventListener('pointermove', (event) => {
+            handlersRef.current.onDrawMove(canvas!, event);
+          });
+          canvas.addEventListener('pointerup', () => handlersRef.current.onDrawEnd());
+          canvas.addEventListener('pointercancel', () => handlersRef.current.onDrawEnd());
+          page.append(canvas);
+        }
+        const scale = Math.min(window.devicePixelRatio || 1, 2);
+        const width = Math.max(1, Math.round(page.clientWidth * scale));
+        const height = Math.max(1, Math.round(page.clientHeight * scale));
+        if (canvas.width !== width || canvas.height !== height) {
+          canvas.width = width;
+          canvas.height = height;
+          canvas.style.width = '100%';
+          canvas.style.height = '100%';
+        }
+        resizeObserver?.observe(page);
+        canvas.classList.toggle('eraser-cursor', stateRef.current.tool === 'eraser');
+        drawPage(canvas, pageNumber);
+      });
+      if (highestPage > pageCountRef.current) {
+        pageCountRef.current = highestPage;
+        onPageCount(highestPage);
+      }
+      updateActivePage(pages);
+    };
+
+    const observer = new MutationObserver(() => {
+      scheduleScan();
+    });
+    observer.observe(viewer, { childList: true, subtree: true });
+    resizeObserver = new ResizeObserver(scheduleScan);
+    resizeObserver.observe(viewer);
+    const scrollRoot = viewer.parentElement;
+    viewer.addEventListener('scroll', scheduleScan, true);
+    scrollRoot?.addEventListener('scroll', scheduleScan, true);
+    window.addEventListener('resize', scheduleScan);
+
+    if (format === 'ppt') {
+      void (async () => {
+        const { loadPptViewer } = await import('@file-viewer/ppt');
+        const runtime = await loadPptViewer();
+        if (disposed) {
+          await runtime.close();
+          return;
+        }
+        closePptRuntime = () => runtime.close();
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        if (disposed) {
+          await runtime.close();
+          return;
+        }
+        const mounted = await runtime.mount(
+          viewer,
+          bytes,
+          { virtualize: true, scrollRoot },
+        );
+        if (disposed) {
+          await mounted.close();
+          await runtime.close();
+          return;
+        }
+        closeMountedPpt = () => mounted.close();
+        scheduleScan();
+      })().catch((reason: unknown) => {
+        if (!disposed) onError(reason);
+      });
+    }
+
+    scan();
+    return () => {
+      disposed = true;
+      observer.disconnect();
+      resizeObserver?.disconnect();
+      viewer.removeEventListener('scroll', scheduleScan, true);
+      scrollRoot?.removeEventListener('scroll', scheduleScan, true);
+      window.removeEventListener('resize', scheduleScan);
+      window.cancelAnimationFrame(frame);
+      if (closeMountedPpt) {
+        void closeMountedPpt().then(() => closePptRuntime?.()).catch(onError);
+      } else if (closePptRuntime) {
+        void closePptRuntime().catch(onError);
+      }
+    };
+  }, [file, format, onActivePage, onError, onPageCount]);
+
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer) return;
+    const pages = viewer.querySelectorAll<HTMLElement>(documentPageSelector(format));
+    pages.forEach((page) => {
+      const pageNumber = Number(page.dataset.tnotePageNumber);
+      const canvas = page.querySelector<HTMLCanvasElement>(':scope > .tnote-office-ink');
+      if (canvas && Number.isInteger(pageNumber)) {
+        canvas.classList.toggle('eraser-cursor', tool === 'eraser');
+        const pageData = board.pages.find((item) => item.pageNumber === pageNumber);
+        redrawPage(canvas, pageData?.strokes ?? [], pageNumber === activePage && isAnimating ? playhead : undefined);
+      }
+    });
+  }, [activePage, board, format, isAnimating, playhead, tool]);
+
+  return (
+    <div className="office-stage document-pages">
+      <div className="office-viewer" ref={viewerRef}>
+        {format !== 'ppt' && (
+          <FileViewer
+            file={file}
+            filename={filename}
+            name={filename}
+            options={OFFICE_VIEWER_OPTIONS}
+          />
+        )}
+      </div>
+    </div>
+  );
+}

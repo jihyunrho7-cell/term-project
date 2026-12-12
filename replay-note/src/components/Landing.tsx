@@ -19,15 +19,15 @@ const PROBLEMS = [
 ];
 
 const STEPS = [
-  { n: '1', title: '문서 열기', text: 'PDF를 가져오면 원본은 그대로 보관돼요.' },
+  { n: '1', title: '문서 열기', text: 'PDF·Word·PowerPoint·한글 문서를 가져와요.' },
   { n: '2', title: '판에 쓰기', text: '페이지 위에 쓰면 획과 순서가 자동으로 기록돼요.' },
   { n: '3', title: '재생하기', text: '페이지별로 필기 과정을 다시 재생해요.' },
 ];
 
 const FEATURES = [
-  { title: 'PDF 원본 보관', text: '문서 위에 판을 얹어 쓰고 원본 파일은 수정하지 않아요.' },
-  { title: '페이지별 필기', text: '펜·형광펜·지우개로 쓰고 마우스와 전용 펜 입력을 지원해요.' },
-  { title: '자동 기록과 재생', text: '획의 위치와 시간을 기록하고 0.5x · 1x · 2x로 재생해요.' },
+  { title: '문서 원본 보관', text: 'PDF·Word·PowerPoint·한글 문서 위에 필기하고 원본은 수정하지 않아요.' },
+  { title: '연속 페이지 필기', text: '문서를 아래로 읽으며 페이지마다 펜·형광펜·지우개로 쓸 수 있어요.' },
+  { title: '자동 기록과 재생', text: '획의 위치와 시간을 기록하고 3초 구간을 골라 0.5x · 1x · 2x로 재생해요.' },
   { title: '실행 취소 · 다시 실행', text: '현재 페이지에서 작업을 되돌리거나 다시 복구할 수 있어요.' },
   { title: '자동 임시 저장', text: '작업 중인 판을 이 기기에 임시 저장해 다시 열 수 있어요.' },
   { title: '내 자료는 내 기기에', text: '문서와 필기를 서버로 전송하지 않고 브라우저에 저장해요.' },
@@ -43,16 +43,16 @@ export default function Landing({ onStart, onLibrary }: Props) {
   return (
     <div className="landing">
       <section className="hero">
-        <p className="hero-label">PDF 판서 노트 · 웹앱 · 베타</p>
+        <p className="hero-label">문서 판서 노트 · 웹앱 · 베타</p>
         <h2 className="hero-title">T.note</h2>
         <p className="hero-sub">문서 위에 쓰고, 쓴 과정을 다시 보는 노트</p>
         <p className="hero-desc">
-          PDF 원본은 그대로 두고 그 위에 쓴 필기만 별도의 판으로 관리하세요. 획이 자동 기록되어
-          페이지마다 쓴 순서대로 다시 재생할 수 있어요.
+          PDF·Word·PowerPoint·한글 문서 원본은 그대로 두고 필기만 별도의 판으로 관리하세요.
+          획이 자동 기록되어 페이지마다 쓴 순서대로 다시 재생할 수 있어요.
         </p>
         <div className="row hero-cta">
           <button className="primary big" onClick={onStart}>
-            PDF 가져오기
+            문서 가져오기
           </button>
           <button className="big" onClick={goFeatures}>
             주요 기능
@@ -122,7 +122,7 @@ export default function Landing({ onStart, onLibrary }: Props) {
         <ul className="plain">
           <li>PC와 태블릿의 최신 웹 브라우저</li>
           <li>마우스와 전용 펜으로 필기하고, 손가락으로 화면을 이동할 수 있어요.</li>
-          <li>PDF와 필기는 현재 브라우저의 로컬 저장소에만 저장돼요.</li>
+          <li>문서와 필기는 현재 브라우저의 로컬 저장소에만 저장돼요.</li>
           <li>브라우저 데이터를 지우면 저장한 문서와 판도 함께 삭제될 수 있어요.</li>
         </ul>
       </section>

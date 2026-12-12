@@ -9,11 +9,17 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@file-viewer/react": "^3.4.0",
+    "@file-viewer/ppt": "1.0.2",
+    "@file-viewer/renderer-hangul": "^3.4.0",
+    "@file-viewer/renderer-presentation": "^3.4.0",
+    "@file-viewer/renderer-word": "^3.4.0",
     "pdfjs-dist": "^4.10.38",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },
   "devDependencies": {
+    "@file-viewer/vite-plugin": "^3.4.0",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
     "@vitejs/plugin-react": "^5.0.0",

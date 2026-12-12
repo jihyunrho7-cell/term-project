@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { PointerEvent } from 'react';
-import type { Board, DocumentRecord, Point, Stroke, Tool } from '../types';
-import { drawLiveSegment, PAGE_UNITS, pageDuration, PARAGRAPH_IDLE_MS, redrawPage } from '../utils/drawing';
+import type { Board, DocumentFormat, DocumentRecord, Point, Stroke, Tool } from '../types';
+import { drawLiveSegment, PAGE_UNITS, pageDuration, PARAGRAPH_IDLE_MS } from '../utils/drawing';
+import { documentFormat, documentFormatLabel } from '../utils/document';
 import { openPdf, pdfErrorMessage, type PdfDocument } from '../utils/pdf';
-import { saveBoard } from '../utils/storage';
+import { saveBoard, saveDocument } from '../utils/storage';
+import { OfficeDocumentSurface, PdfDocumentPages, type InkPointer } from './DocumentPages';
 
 const COLORS = ['#172554', '#dc2626', '#2563eb', '#15803d', '#f59e0b'];
 const WIDTHS = [
@@ -17,11 +18,18 @@ const TOOLS: { value: Tool; label: string }[] = [
   { value: 'highlighter', label: '형광펜' },
   { value: 'eraser', label: '지우개' },
 ];
+const PLAYBACK_SEGMENT_MS = 3000;
 
 type Props = {
   board: Board;
   document: DocumentRecord;
   onBack: () => void;
+};
+
+type ActiveStroke = {
+  stroke: Stroke;
+  pageNumber: number;
+  startedAt: number;
 };
 
 function messageFrom(error: unknown): string {
@@ -32,10 +40,23 @@ function lastParagraph(strokes: Stroke[]): number {
   return strokes.reduce((value, stroke) => Math.max(value, stroke.paragraph), 0);
 }
 
+function formatTime(milliseconds: number): string {
+  const seconds = Math.max(0, Math.floor(milliseconds / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+function formatPreciseTime(milliseconds: number): string {
+  const tenths = Math.round(Math.max(0, milliseconds) / 100);
+  const fraction = tenths % 10;
+  return `${formatTime(Math.floor(tenths / 10) * 1000)}${fraction ? `.${fraction}` : ''}`;
+}
+
 export default function Editor({ board: initialBoard, document, onBack }: Props) {
+  const format: DocumentFormat = document.format ?? documentFormat(document.name) ?? 'pdf';
   const [board, setBoard] = useState(initialBoard);
   const [pdf, setPdf] = useState<PdfDocument | null>(null);
-  const [pageNumber, setPageNumber] = useState(1);
+  const [pageCount, setPageCount] = useState(Math.max(1, document.pageCount));
+  const [activePage, setActivePage] = useState(1);
   const [tool, setTool] = useState<Tool>('pen');
   const [color, setColor] = useState(COLORS[0]);
   const [width, setWidth] = useState(WIDTHS[1].value);
@@ -53,32 +74,29 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [pdfError, setPdfError] = useState('');
-  const [canvasRevision, setCanvasRevision] = useState(0);
+  const [documentError, setDocumentError] = useState('');
   const [showRecoveryBanner, setShowRecoveryBanner] = useState(
     initialBoard.savedAt === null
       ? initialBoard.updatedAt !== initialBoard.createdAt
       : initialBoard.updatedAt !== initialBoard.savedAt,
   );
 
-  const pageWrapRef = useRef<HTMLDivElement>(null);
-  const pdfCanvasRef = useRef<HTMLCanvasElement>(null);
-  const inkCanvasRef = useRef<HTMLCanvasElement>(null);
-  const drawingRef = useRef<Stroke | null>(null);
-  const activeStrokeStartRef = useRef(0);
-  const elapsedRef = useRef(0);
-  const lastActivityRef = useRef<number | null>(null);
+  const drawingRef = useRef<ActiveStroke | null>(null);
   const playheadRef = useRef(0);
   const speedRef = useRef(speed);
   const boardRef = useRef(board);
+  const historyPageRef = useRef(activePage);
+  const lastActivityRef = useRef(new Map<number, number>());
+  const persistedPageCountRef = useRef(document.pageCount);
   const writeQueueRef = useRef<Promise<void>>(Promise.resolve());
   speedRef.current = speed;
   boardRef.current = board;
 
-  const currentPage = board.pages[pageNumber - 1];
+  const currentPage = board.pages.find((page) => page.pageNumber === activePage);
   const strokes = currentPage?.strokes ?? [];
   const duration = pageDuration(strokes);
   const recoveryNeeded = showRecoveryBanner;
+  const playbackHead = progress * duration;
 
   const queueSave = useCallback((value: Board) => {
     const operation = writeQueueRef.current.then(() => saveBoard(value));
@@ -91,6 +109,8 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
   useEffect(() => {
     let active = true;
     let loaded: PdfDocument | null = null;
+    setPdf(null);
+    if (format !== 'pdf') return undefined;
     void openPdf(document.file)
       .then((result) => {
         if (!active) {
@@ -99,14 +119,15 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
         }
         loaded = result;
         setPdf(result);
-        setPdfError('');
+        setPageCount(result.numPages);
+        setDocumentError('');
       })
-      .catch((reason: unknown) => setPdfError(pdfErrorMessage(reason) ?? messageFrom(reason)));
+      .catch((reason: unknown) => setDocumentError(pdfErrorMessage(reason) ?? messageFrom(reason)));
     return () => {
       active = false;
       if (loaded) void loaded.destroy();
     };
-  }, [document]);
+  }, [document, format]);
 
   useEffect(() => {
     if (recoveryNeeded) setNotice('저장 전 임시본을 복구했습니다. 계속 작업하거나 저장을 눌러 확정하세요.');
@@ -122,115 +143,51 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
   useEffect(() => {
     if (!isDrawing) return;
     const interval = window.setInterval(() => {
-      const liveStroke = drawingRef.current;
+      const active = drawingRef.current;
       const current = boardRef.current;
-      if (!liveStroke) return;
+      if (!active) return;
       const snapshot: Board = {
         ...current,
         updatedAt: new Date().toISOString(),
-        pages: current.pages.map((page, index) =>
-          index === pageNumber - 1
-            ? { ...page, strokes: [...page.strokes.filter((stroke) => stroke.id !== liveStroke.id), { ...liveStroke, points: [...liveStroke.points] }] }
+        pages: current.pages.map((page) =>
+          page.pageNumber === active.pageNumber
+            ? {
+                ...page,
+                strokes: [
+                  ...page.strokes.filter((stroke) => stroke.id !== active.stroke.id),
+                  { ...active.stroke, points: [...active.stroke.points] },
+                ],
+              }
             : page,
         ),
       };
       void queueSave(snapshot).catch(() => undefined);
     }, 1000);
     return () => window.clearInterval(interval);
-  }, [isDrawing, pageNumber, queueSave]);
+  }, [isDrawing, queueSave]);
 
   useEffect(() => {
-    if (!pdf || !pageWrapRef.current || !pdfCanvasRef.current || !inkCanvasRef.current) return;
-    let cancelled = false;
-    let renderTask: { cancel: () => void; promise: Promise<void> } | null = null;
-    let renderGeneration = 0;
-    let renderChain: Promise<void> = Promise.resolve();
-
-    const renderPage = () => {
-      const generation = ++renderGeneration;
-      renderTask?.cancel();
-      renderChain = renderChain
-        .catch(() => undefined)
-        .then(async () => {
-          if (cancelled || generation !== renderGeneration) return;
-          const page = await pdf.getPage(pageNumber);
-          if (cancelled || generation !== renderGeneration) return;
-          const base = page.getViewport({ scale: 1 });
-          const availableWidth = Math.max(
-            280,
-            Math.min(pageWrapRef.current?.parentElement?.clientWidth ?? 900, 1100),
-          );
-          const viewport = page.getViewport({ scale: availableWidth / base.width });
-          const outputScale = Math.min(window.devicePixelRatio || 1, 2);
-
-          const pdfCanvas = pdfCanvasRef.current;
-          const inkCanvas = inkCanvasRef.current;
-          if (!pdfCanvas || !inkCanvas) return;
-          pdfCanvas.width = Math.ceil(viewport.width * outputScale);
-          pdfCanvas.height = Math.ceil(viewport.height * outputScale);
-          inkCanvas.width = pdfCanvas.width;
-          inkCanvas.height = pdfCanvas.height;
-          for (const canvas of [pdfCanvas, inkCanvas]) {
-            canvas.style.width = `${viewport.width}px`;
-            canvas.style.height = `${viewport.height}px`;
-          }
-          if (pageWrapRef.current) {
-            pageWrapRef.current.style.width = `${viewport.width}px`;
-            pageWrapRef.current.style.height = `${viewport.height}px`;
-          }
-
-          const context = pdfCanvas.getContext('2d');
-          if (!context) throw new Error('PDF 화면을 준비하지 못했습니다.');
-          const task = page.render({
-            canvasContext: context,
-            viewport,
-            transform: outputScale === 1 ? undefined : [outputScale, 0, 0, outputScale, 0, 0],
-          });
-          renderTask = task;
-          await task.promise;
-          if (!cancelled && generation === renderGeneration) {
-            setCanvasRevision((revision) => revision + 1);
-          }
-          if (renderTask === task) renderTask = null;
-        })
-        .catch((reason: unknown) => {
-          if (reason instanceof Error && reason.name === 'RenderingCancelledException') return;
-          if (!cancelled && generation === renderGeneration) {
-            setPdfError(pdfErrorMessage(reason) ?? messageFrom(reason));
-          }
-        });
-    };
-
-    const observer = new ResizeObserver(() => void renderPage());
-    if (pageWrapRef.current) observer.observe(pageWrapRef.current.parentElement ?? pageWrapRef.current);
-    void renderPage();
-    return () => {
-      cancelled = true;
-      renderGeneration += 1;
-      observer.disconnect();
-      renderTask?.cancel();
-    };
-  }, [pdf, pageNumber]);
+    historyPageRef.current = activePage;
+    setUndoStack([]);
+    setRedoStack([]);
+    playheadRef.current = 0;
+    setProgress(0);
+    setIsPlaying(false);
+    setIsPaused(false);
+  }, [activePage, board.id]);
 
   useEffect(() => {
-    const canvas = inkCanvasRef.current;
-    if (!canvas) return;
-    if (!isPlaying && !isPaused) {
-      redrawPage(canvas, strokes);
-      return;
-    }
-
+    if (!isPlaying || duration <= 0) return;
     let frame = 0;
     let lastFrame: number | null = null;
-    let lastUiUpdate = 0;
+    let lastUpdate = 0;
     const animate = (time: number) => {
       if (lastFrame !== null) playheadRef.current += (time - lastFrame) * speedRef.current;
       lastFrame = time;
       const head = Math.min(playheadRef.current, duration);
-      redrawPage(canvas, strokes, head);
-      if (time - lastUiUpdate > 100) {
+      if (time - lastUpdate > 80 || head >= duration) {
         setProgress(duration > 0 ? head / duration : 1);
-        lastUiUpdate = time;
+        lastUpdate = time;
       }
       if (head >= duration) {
         playheadRef.current = duration;
@@ -239,39 +196,66 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
         setIsPaused(false);
         return;
       }
-      if (isPlaying) frame = requestAnimationFrame(animate);
+      frame = requestAnimationFrame(animate);
     };
-    if (isPlaying) frame = requestAnimationFrame(animate);
-    else redrawPage(canvas, strokes, playheadRef.current);
+    frame = requestAnimationFrame(animate);
     return () => cancelAnimationFrame(frame);
-  }, [canvasRevision, duration, isPlaying, isPaused, pageNumber, strokes]);
+  }, [duration, isPlaying]);
 
-  useEffect(() => {
-    elapsedRef.current = pageDuration(strokes);
-    lastActivityRef.current = null;
-    playheadRef.current = 0;
-    setProgress(0);
-    setIsPlaying(false);
-    setIsPaused(false);
-    setUndoStack([]);
-    setRedoStack([]);
-  }, [pageNumber, board.id]);
+  const handlePageCount = useCallback((count: number) => {
+    if (!Number.isInteger(count) || count < 1) return;
+    setPageCount((previous) => Math.max(previous, count));
+    setBoard((previous) => {
+      if (previous.pages.length >= count) return previous;
+      return {
+        ...previous,
+        pages: [
+          ...previous.pages,
+          ...Array.from({ length: count - previous.pages.length }, (_, index) => ({
+            pageNumber: previous.pages.length + index + 1,
+            strokes: [],
+          })),
+        ],
+      };
+    });
+    if (count > persistedPageCountRef.current) {
+      persistedPageCountRef.current = count;
+      void saveDocument({ ...document, format, pageCount: count }).catch((reason: unknown) => {
+        setError(messageFrom(reason));
+      });
+    }
+  }, [document, format]);
 
-  function updateStrokes(nextStrokes: Stroke[]) {
+  const handleActivePage = useCallback((pageNumber: number) => {
+    if (Number.isInteger(pageNumber) && pageNumber > 0) {
+      setActivePage((current) => (current === pageNumber ? current : pageNumber));
+    }
+  }, []);
+
+  function updateStrokes(pageNumber: number, nextStrokes: Stroke[]) {
     const now = new Date().toISOString();
     setBoard((previous) => ({
       ...previous,
       updatedAt: now,
-      pages: previous.pages.map((page, index) =>
-        index === pageNumber - 1 ? { ...page, strokes: nextStrokes } : page,
-      ),
+      pages: previous.pages.some((page) => page.pageNumber === pageNumber)
+        ? previous.pages.map((page) =>
+            page.pageNumber === pageNumber ? { ...page, strokes: nextStrokes } : page,
+          )
+        : [
+            ...previous.pages,
+            ...Array.from({ length: pageNumber - previous.pages.length - 1 }, (_, index) => ({
+              pageNumber: previous.pages.length + index + 1,
+              strokes: [],
+            })),
+            { pageNumber, strokes: nextStrokes },
+          ],
     }));
     setHasUnsavedChanges(true);
     setError('');
   }
 
-  function toPoint(event: PointerEvent<HTMLCanvasElement>, time: number): Point {
-    const rect = event.currentTarget.getBoundingClientRect();
+  function toPoint(canvas: HTMLCanvasElement, event: InkPointer, time: number): Point {
+    const rect = canvas.getBoundingClientRect();
     return {
       x: Math.round(((event.clientX - rect.left) / rect.width) * PAGE_UNITS),
       y: Math.round(((event.clientY - rect.top) / rect.height) * PAGE_UNITS),
@@ -280,53 +264,63 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
     };
   }
 
-  function handlePointerDown(event: PointerEvent<HTMLCanvasElement>) {
-    if (event.pointerType === 'touch' || isPlaying || !pdf) return;
+  function handlePointerDown(canvas: HTMLCanvasElement, event: InkPointer, pageNumber: number) {
+    if (event.pointerType === 'touch' || isPlaying) return;
     if (isPaused) {
       setIsPaused(false);
       playheadRef.current = 0;
       setProgress(0);
     }
-    event.currentTarget.setPointerCapture(event.pointerId);
+    setActivePage(pageNumber);
+    canvas.setPointerCapture(event.pointerId);
+    const pageStrokes = boardRef.current.pages.find((page) => page.pageNumber === pageNumber)?.strokes ?? [];
     const now = performance.now();
-    const startTime = elapsedRef.current;
-    const idleTime = lastActivityRef.current === null ? 0 : now - lastActivityRef.current;
-    const paragraph = lastParagraph(strokes) + (idleTime > PARAGRAPH_IDLE_MS ? 1 : 0);
-    const nextStroke: Stroke = {
+    const previousActivity = lastActivityRef.current.get(pageNumber);
+    const idleTime = previousActivity === undefined ? 0 : now - previousActivity;
+    const startTime = pageDuration(pageStrokes);
+    const paragraph = lastParagraph(pageStrokes) + (idleTime > PARAGRAPH_IDLE_MS ? 1 : 0);
+    const point = toPoint(canvas, event, startTime);
+    const stroke: Stroke = {
       id: crypto.randomUUID(),
       tool,
       color,
       width,
       paragraph,
-      points: [toPoint(event, startTime)],
+      points: [point],
     };
-    drawingRef.current = nextStroke;
-    activeStrokeStartRef.current = now;
+    drawingRef.current = { stroke, pageNumber, startedAt: now };
     setIsDrawing(true);
-    drawLiveSegment(event.currentTarget, nextStroke, nextStroke.points[0], nextStroke.points[0]);
+    drawLiveSegment(canvas, stroke, point, point);
   }
 
-  function handlePointerMove(event: PointerEvent<HTMLCanvasElement>) {
-    const activeStroke = drawingRef.current;
-    if (!activeStroke) return;
-    const elapsed = performance.now() - activeStrokeStartRef.current;
-    const point = toPoint(event, elapsedRef.current + elapsed);
-    const previous = activeStroke.points[activeStroke.points.length - 1];
-    activeStroke.points.push(point);
-    drawLiveSegment(event.currentTarget, activeStroke, previous, point);
+  function handlePointerMove(canvas: HTMLCanvasElement, event: InkPointer) {
+    const active = drawingRef.current;
+    if (!active) return;
+    const point = toPoint(canvas, event, pageDuration(
+      boardRef.current.pages.find((page) => page.pageNumber === active.pageNumber)?.strokes ?? [],
+    ) + performance.now() - active.startedAt);
+    const previous = active.stroke.points[active.stroke.points.length - 1];
+    active.stroke.points.push(point);
+    drawLiveSegment(canvas, active.stroke, previous, point);
   }
 
   function handlePointerUp() {
-    const activeStroke = drawingRef.current;
-    if (!activeStroke) return;
-    const elapsed = performance.now() - activeStrokeStartRef.current;
-    elapsedRef.current += elapsed;
-    lastActivityRef.current = performance.now();
+    const active = drawingRef.current;
+    if (!active) return;
+    const pageStrokes = boardRef.current.pages.find((page) => page.pageNumber === active.pageNumber)?.strokes ?? [];
+    const nextStrokes = [...pageStrokes, active.stroke];
+    lastActivityRef.current.set(active.pageNumber, performance.now());
     drawingRef.current = null;
     setIsDrawing(false);
-    setUndoStack((history) => [...history, strokes]);
-    setRedoStack([]);
-    updateStrokes([...strokes, activeStroke]);
+    if (historyPageRef.current !== active.pageNumber) {
+      historyPageRef.current = active.pageNumber;
+      setUndoStack([pageStrokes]);
+      setRedoStack([]);
+    } else {
+      setUndoStack((history) => [...history, pageStrokes]);
+      setRedoStack([]);
+    }
+    updateStrokes(active.pageNumber, nextStrokes);
   }
 
   function undo() {
@@ -334,8 +328,7 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
     const previous = undoStack[undoStack.length - 1];
     setRedoStack((history) => [...history, strokes]);
     setUndoStack((history) => history.slice(0, -1));
-    elapsedRef.current = pageDuration(previous);
-    updateStrokes(previous);
+    updateStrokes(activePage, previous);
   }
 
   function redo() {
@@ -343,8 +336,7 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
     const next = redoStack[redoStack.length - 1];
     setUndoStack((history) => [...history, strokes]);
     setRedoStack((history) => history.slice(0, -1));
-    elapsedRef.current = pageDuration(next);
-    updateStrokes(next);
+    updateStrokes(activePage, next);
   }
 
   async function save() {
@@ -393,18 +385,25 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
   }
 
   function seek(value: number) {
-    const next = value * duration;
+    const next = Math.max(0, Math.min(1, value)) * duration;
     playheadRef.current = next;
-    setProgress(value);
-    if (isPlaying) setIsPlaying(false);
+    setProgress(duration > 0 ? next / duration : 0);
+    setIsPlaying(false);
     setIsPaused(true);
-    const canvas = inkCanvasRef.current;
-    if (canvas) redrawPage(canvas, strokes, next);
   }
 
   const paragraphCount = strokes.length === 0 ? 0 : lastParagraph(strokes) + 1;
-  const previousPage = () => setPageNumber((current) => Math.max(1, current - 1));
-  const nextPage = () => setPageNumber((current) => Math.min(document.pageCount, current + 1));
+  const segmentCount = Math.ceil(duration / PLAYBACK_SEGMENT_MS);
+  const onDrawStart = useCallback(handlePointerDown, [color, isPaused, isPlaying, tool, width]);
+  const onDrawMove = useCallback(handlePointerMove, []);
+  const onDrawEnd = useCallback(handlePointerUp, []);
+  const onPdfRenderError = useCallback((reason: unknown) => {
+    setDocumentError(pdfErrorMessage(reason) ?? messageFrom(reason));
+  }, []);
+  const onOfficeError = useCallback((reason: unknown) => {
+    setDocumentError(messageFrom(reason));
+  }, []);
+  const isAnimating = isPlaying || isPaused;
 
   return (
     <section className="editor">
@@ -412,7 +411,7 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
         <button onClick={back}>← 보관함</button>
         <div className="editor-document">
           <strong title={document.name}>{document.name}</strong>
-          <span>원본 PDF는 수정되지 않습니다</span>
+          <span>{documentFormatLabel(format)} · 원본 문서는 이 기기에 그대로 보관됩니다</span>
         </div>
         <div className="row">
           <input
@@ -435,7 +434,7 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
       {recoveryNeeded && <p className="recovery-banner" role="status">{notice}</p>}
       {notice && !recoveryNeeded && <p className="msg" role="status">{notice}</p>}
       {error && <p className="msg error" role="alert">{error}</p>}
-      {pdfError && <p className="msg error" role="alert">PDF를 표시하지 못했습니다: {pdfError}</p>}
+      {documentError && <p className="msg error" role="alert">문서를 표시하지 못했습니다: {documentError}</p>}
 
       <div className="editor-toolbar" role="toolbar" aria-label="필기 도구">
         <div className="tool-group">
@@ -481,84 +480,124 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
         </div>
         <span className="toolbar-divider" />
         <div className="tool-group">
-          <button onClick={undo} disabled={undoStack.length === 0}>실행 취소</button>
-          <button onClick={redo} disabled={redoStack.length === 0}>다시 실행</button>
+          <button onClick={undo} disabled={undoStack.length === 0 || isDrawing}>실행 취소</button>
+          <button onClick={redo} disabled={redoStack.length === 0 || isDrawing}>다시 실행</button>
         </div>
-        <span className="toolbar-hint">펜·마우스로 필기 · 손가락으로 화면 이동</span>
+        <span className="toolbar-hint">펜·마우스로 필기 · 손가락으로 문서 이동</span>
       </div>
 
-      <div className="pdf-stage">
-        <div className="pdf-workspace" ref={pageWrapRef}>
-          <canvas ref={pdfCanvasRef} className="pdf-canvas" aria-label={`${document.name} ${pageNumber}쪽`} />
-          <canvas
-            ref={inkCanvasRef}
-            className={`ink-canvas${tool === 'eraser' ? ' eraser-cursor' : ''}`}
-            onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            onPointerCancel={handlePointerUp}
-            aria-label="PDF 위 필기 영역"
-          />
+      <div className="editor-layout">
+        <div className="editor-document-column">
+          <div className="document-reading-stage">
+            {format === 'pdf' ? (
+              pdf ? (
+                <PdfDocumentPages
+                  document={pdf}
+                  pageCount={pageCount}
+                  board={board}
+                  activePage={activePage}
+                  playhead={playbackHead}
+                  isAnimating={isAnimating}
+                  tool={tool}
+                  onActivePage={handleActivePage}
+                  onRenderError={onPdfRenderError}
+                  onDrawStart={onDrawStart}
+                  onDrawMove={onDrawMove}
+                  onDrawEnd={onDrawEnd}
+                />
+              ) : documentError ? (
+                <p className="empty" role="status">PDF를 표시하지 못했습니다.</p>
+              ) : (
+                <p className="empty" role="status">PDF를 여는 중…</p>
+              )
+            ) : (
+              <OfficeDocumentSurface
+                file={document.file}
+                filename={document.name}
+                format={format}
+                board={board}
+                activePage={activePage}
+                playhead={playbackHead}
+                isAnimating={isAnimating}
+                tool={tool}
+                onPageCount={handlePageCount}
+                onActivePage={handleActivePage}
+                onError={onOfficeError}
+                onDrawStart={onDrawStart}
+                onDrawMove={onDrawMove}
+                onDrawEnd={onDrawEnd}
+              />
+            )}
+          </div>
+          <div className="page-summary">
+            {activePage} / {pageCount}쪽 · {paragraphCount}개 단락 · {strokes.length}개 획
+          </div>
         </div>
-      </div>
 
-      <div className="page-controls">
-        <button onClick={previousPage} disabled={pageNumber <= 1 || isDrawing}>← 이전 쪽</button>
-        <label>
-          <span className="visually-hidden">현재 쪽</span>
-          <input
-            className="page-number-input"
-            type="number"
-            min={1}
-            max={document.pageCount}
-            value={pageNumber}
-            disabled={isDrawing}
-            onChange={(event) => {
-              const target = Number(event.target.value);
-              if (Number.isInteger(target) && target >= 1 && target <= document.pageCount) setPageNumber(target);
-            }}
-          />
-          <span>/ {document.pageCount}쪽</span>
-        </label>
-        <button onClick={nextPage} disabled={pageNumber >= document.pageCount || isDrawing}>다음 쪽 →</button>
-        <span className="page-summary">{paragraphCount}개 단락 · {strokes.length}개 획</span>
-      </div>
-
-      <div className="playback-panel">
-        <div className="playback-buttons">
-          {isPlaying ? (
-            <button onClick={() => { setIsPlaying(false); setIsPaused(true); }}>일시정지</button>
-          ) : (
-            <button className="primary" onClick={startPlayback} disabled={strokes.length === 0}>
-              {isPaused ? '이어 재생' : '▶ 쓴 과정 재생'}
-            </button>
-          )}
-          <button onClick={stopPlayback} disabled={!isPlaying && !isPaused}>처음으로</button>
-          <span className="toolbar-divider" />
-          {SPEEDS.map((value) => (
-            <button
-              key={value}
-              className={speed === value ? 'active' : ''}
-              onClick={() => setSpeed(value)}
-              aria-pressed={speed === value}
-            >
-              {value}x
-            </button>
-          ))}
-        </div>
-        <label className="playback-progress">
-          <span className="visually-hidden">재생 위치 이동</span>
-          <input
-            type="range"
-            min={0}
-            max={1}
-            step={0.001}
-            value={progress}
-            onChange={(event) => seek(Number(event.target.value))}
-            disabled={strokes.length === 0}
-          />
-        </label>
-        <span className="muted playback-time">{(duration / 1000).toFixed(1)}초</span>
+        <aside className="playback-panel" aria-label="필기 과정 재생">
+          <h3>필기 과정</h3>
+          <p className="muted">{activePage}쪽 · {formatTime(duration)}</p>
+          <div className="playback-buttons">
+            {isPlaying ? (
+              <button onClick={() => { setIsPlaying(false); setIsPaused(true); }}>일시정지</button>
+            ) : (
+              <button className="primary" onClick={startPlayback} disabled={strokes.length === 0}>
+                {isPaused ? '이어 재생' : '▶ 재생'}
+              </button>
+            )}
+            <button onClick={stopPlayback} disabled={!isPlaying && !isPaused}>처음으로</button>
+          </div>
+          <div className="playback-speeds" aria-label="재생 속도">
+            {SPEEDS.map((value) => (
+              <button
+                key={value}
+                className={speed === value ? 'active' : ''}
+                onClick={() => setSpeed(value)}
+                aria-pressed={speed === value}
+              >
+                {value}x
+              </button>
+            ))}
+          </div>
+          <p className="timeline-label">3초 단위로 이동</p>
+          <div className="timeline-segments" aria-label="3초 단위 재생 위치">
+            {Array.from({ length: segmentCount }, (_, index) => {
+              const start = index * PLAYBACK_SEGMENT_MS;
+              const end = Math.min(start + PLAYBACK_SEGMENT_MS, duration);
+              const currentSegment = Math.min(
+                segmentCount - 1,
+                Math.floor(playbackHead / PLAYBACK_SEGMENT_MS),
+              );
+              return (
+                <button
+                  key={start}
+                  className={`timeline-segment${index < currentSegment ? ' completed' : ''}${index === currentSegment ? ' current' : ''}`}
+                  onClick={() => seek(start / duration)}
+                  disabled={duration === 0 || isDrawing}
+                  aria-label={`${formatPreciseTime(start)}부터 ${formatPreciseTime(end)}까지`}
+                  aria-current={index === currentSegment ? 'time' : undefined}
+                  title={`${formatPreciseTime(start)} – ${formatPreciseTime(end)}`}
+                >
+                  {formatTime(start)}
+                </button>
+              );
+            })}
+            {segmentCount === 0 && <span className="muted">필기하면 타임라인이 생겨요.</span>}
+          </div>
+          <label className="playback-progress">
+            <span className="visually-hidden">재생 위치 이동</span>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.001}
+              value={progress}
+              onChange={(event) => seek(Number(event.target.value))}
+              disabled={strokes.length === 0 || isDrawing}
+            />
+          </label>
+          <span className="playback-time">{formatTime(playbackHead)} / {formatTime(duration)}</span>
+        </aside>
       </div>
     </section>
   );

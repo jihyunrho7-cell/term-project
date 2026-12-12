@@ -1,4 +1,5 @@
 export type Tool = 'pen' | 'highlighter' | 'eraser';
+export type DocumentFormat = 'pdf' | 'doc' | 'docx' | 'ppt' | 'pptx' | 'hwp' | 'hwpx';
 
 export type Point = {
   x: number;
@@ -26,6 +27,7 @@ export type DocumentRecord = {
   name: string;
   size: number;
   pageCount: number;
+  format: DocumentFormat;
   fingerprint: string;
   file: Blob;
   createdAt: string;
