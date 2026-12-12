@@ -60,9 +60,11 @@ const PATHS: Record<IconName, ReactNode> = {
   ),
   eraser: (
     <>
-      <path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21" />
-      <path d="M22 21H7" />
-      <path d="m5 11 9 9" />
+      <g transform="rotate(-45 12 11)">
+        <rect x="4.5" y="6.5" width="15" height="9" rx="2" />
+        <path d="M11 6.5v9" />
+      </g>
+      <path d="M8 20.5h12" />
     </>
   ),
   line: <path d="M5 19 19 5" />,

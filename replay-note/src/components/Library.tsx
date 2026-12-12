@@ -21,6 +21,7 @@ import Market from './Market';
 type Props = {
   onOpen: (board: Board, document: DocumentRecord) => void;
   onHome: () => void;
+  initialSection?: 'market';
 };
 
 const MAX_FILE_SIZE = 100 * 1024 * 1024;
@@ -41,12 +42,12 @@ function formatDate(value: string): string {
   });
 }
 
-export default function Library({ onOpen, onHome }: Props) {
+export default function Library({ onOpen, onHome, initialSection }: Props) {
   const [documents, setDocuments] = useState<DocumentRecord[]>([]);
   const [boards, setBoards] = useState<Board[]>([]);
   const [folders, setFolders] = useState<Folder[]>([]);
   const [currentFolder, setCurrentFolder] = useState<string | null>(null);
-  const [section, setSection] = useState<'docs' | 'market'>('docs');
+  const [section, setSection] = useState<'docs' | 'market'>(initialSection ?? 'docs');
   const [loading, setLoading] = useState(true);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
@@ -347,6 +348,16 @@ export default function Library({ onOpen, onHome }: Props) {
                   role="menuitem"
                   onClick={() => {
                     setMenuOpen(false);
+                    void createFolder();
+                  }}
+                >
+                  <Icon name="folder" size={18} />
+                  폴더
+                </button>
+                <button
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
                     setDialogOpen(true);
                   }}
                 >
@@ -362,16 +373,6 @@ export default function Library({ onOpen, onHome }: Props) {
                 >
                   <Icon name="import" size={18} />
                   불러오기 (PDF·Word·PPT·한글)
-                </button>
-                <button
-                  role="menuitem"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    void createFolder();
-                  }}
-                >
-                  <Icon name="folder" size={18} />
-                  폴더
                 </button>
               </div>
             )}

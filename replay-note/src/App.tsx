@@ -3,11 +3,12 @@ import Editor from './components/Editor';
 import Landing from './components/Landing';
 import Library from './components/Library';
 import Logo from './components/Logo';
+import SiteNav from './components/SiteNav';
 import type { Board, DocumentRecord } from './types';
 
 type View =
   | { name: 'landing' }
-  | { name: 'library' }
+  | { name: 'library'; section?: 'market' }
   | { name: 'editor'; board: Board; document: DocumentRecord };
 
 export default function App() {
@@ -29,17 +30,7 @@ export default function App() {
               <Logo size={30} />
               T.note
             </button>
-            <nav className="row" aria-label="주 메뉴">
-              <button className="link" onClick={goLanding}>
-                소개
-              </button>
-              <button className="link" onClick={goLibrary}>
-                문서 보관함
-              </button>
-              <button className="hdr-cta" onClick={goLibrary}>
-                시작하기
-              </button>
-            </nav>
+            <SiteNav onStart={goLibrary} onMarket={() => setView({ name: 'library', section: 'market' })} />
           </div>
         </header>
       )}
@@ -51,6 +42,7 @@ export default function App() {
         {view.name === 'landing' && <Landing onStart={goLibrary} onLibrary={goLibrary} />}
         {view.name === 'library' && (
           <Library
+            initialSection={view.section}
             onHome={goLanding}
             onOpen={(board, document) => setView({ name: 'editor', board, document })}
           />
