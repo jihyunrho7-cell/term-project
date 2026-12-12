@@ -27,6 +27,7 @@ const MIN_WIDTH = 10;
 const MAX_WIDTH = 120;
 const SPEEDS = [0.5, 1, 2];
 const PLAYBACK_SEGMENT_MS = 3000;
+const AUTO_SAVE_MS = 5 * 60 * 1000; // 자동 저장 주기: 5분
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 3;
 const ZOOM_STEP = 0.25;
@@ -242,6 +243,17 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
     }, 350);
     return () => window.clearTimeout(timeout);
   }, [board, queueSave]);
+
+  // 5분마다 저장 버튼을 누르지 않아도 자동 저장한다 (그리는 중이면 건너뛰고 다음 주기에 저장).
+  const autoSaveRef = useRef<() => void>(() => undefined);
+  autoSaveRef.current = () => {
+    if (!hasUnsavedChanges || isSaving || drawingRef.current || objectEraseRef.current) return;
+    void save(true);
+  };
+  useEffect(() => {
+    const interval = window.setInterval(() => autoSaveRef.current(), AUTO_SAVE_MS);
+    return () => window.clearInterval(interval);
+  }, []);
 
   useEffect(() => {
     if (!isDrawing) return;
@@ -541,20 +553,21 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
     updateStrokes(activePage, next);
   }
 
-  async function save() {
-    const title = board.title.trim();
+  async function save(auto = false) {
+    const source = boardRef.current;
+    const title = source.title.trim();
     if (!title) {
-      setError('판 이름을 입력하세요.');
+      if (!auto) setError('판 이름을 입력하세요.');
       return;
     }
     const now = new Date().toISOString();
-    const next = { ...board, title, updatedAt: now, savedAt: now };
+    const next = { ...source, title, updatedAt: now, savedAt: now };
     setIsSaving(true);
     try {
       await queueSave(next);
       setBoard(next);
       setHasUnsavedChanges(false);
-      setNotice('이 판을 저장했습니다. 임시본도 자동으로 보관됩니다.');
+      setNotice(auto ? '자동 저장했어요.' : '이 판을 저장했습니다. 임시본도 자동으로 보관됩니다.');
       setShowRecoveryBanner(false);
       setError('');
     } catch (reason) {
@@ -993,6 +1006,45 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
     };
     stage.addEventListener('wheel', onWheel, { passive: false });
     return () => stage.removeEventListener('wheel', onWheel);
+  }, []);
+
+  // 태블릿: 필기 캔버스는 touch-action:none 이므로 손가락 한 개로 화면을 넘기는 동작을 직접 처리한다.
+  // 펜이 화면에 닿아 있는 동안의 손바닥 터치는 무시한다(팜 리젝션).
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return undefined;
+    let penDown = false;
+    let touch: { id: number; x: number; y: number } | null = null;
+    const down = (event: PointerEvent) => {
+      if (event.pointerType === 'pen') {
+        penDown = true;
+        touch = null;
+        return;
+      }
+      if (event.pointerType === 'touch' && !penDown) {
+        touch = { id: event.pointerId, x: event.clientX, y: event.clientY };
+      }
+    };
+    const move = (event: PointerEvent) => {
+      if (!touch || event.pointerId !== touch.id || penDown) return;
+      stage.scrollTop -= event.clientY - touch.y;
+      stage.scrollLeft -= event.clientX - touch.x;
+      touch = { id: touch.id, x: event.clientX, y: event.clientY };
+    };
+    const up = (event: PointerEvent) => {
+      if (event.pointerType === 'pen') penDown = false;
+      if (touch && event.pointerId === touch.id) touch = null;
+    };
+    stage.addEventListener('pointerdown', down, true);
+    stage.addEventListener('pointermove', move, true);
+    stage.addEventListener('pointerup', up, true);
+    stage.addEventListener('pointercancel', up, true);
+    return () => {
+      stage.removeEventListener('pointerdown', down, true);
+      stage.removeEventListener('pointermove', move, true);
+      stage.removeEventListener('pointerup', up, true);
+      stage.removeEventListener('pointercancel', up, true);
+    };
   }, []);
 
   const toolButtons: { key: ToolKey; label: string }[] = [

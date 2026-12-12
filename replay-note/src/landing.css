@@ -16,7 +16,10 @@
 .lp-hero {
   padding: 76px 20px 40px;
   text-align: center;
-  background: radial-gradient(ellipse 70% 50% at 50% 0%, #eef5ff 0%, #fff 70%);
+  background:
+    radial-gradient(ellipse 60% 55% at 50% 4%, #bcd6ff 0%, rgba(188, 214, 255, 0) 100%),
+    radial-gradient(ellipse 90% 70% at 85% 40%, #dccdff 0%, rgba(220, 205, 255, 0) 70%),
+    linear-gradient(180deg, #e3eeff 0%, #fff 85%);
 }
 .lp-eyebrow {
   color: var(--blue);
@@ -117,7 +120,7 @@
 /* 대상 */
 .lp-audience {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   margin-top: 34px;
   border-top: 1px solid var(--line);
 }

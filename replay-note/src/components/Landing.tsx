@@ -9,18 +9,13 @@ type Props = {
 const AUDIENCES: { icon: IconName; title: string; text: string }[] = [
   {
     icon: 'pen',
-    title: '선생님',
-    text: '교재 풀이를 한 번 쓰고, 반마다 같은 과정을 다시 보여 주세요. 같은 설명을 처음부터 다시 쓰지 않아도 됩니다.',
-  },
-  {
-    icon: 'notebook',
-    title: '학원 강사',
-    text: '수업 자료에 판서하고 쓴 순서 그대로 재생해, 복습 자료로 바로 보여 줄 수 있어요.',
+    title: '교사·강사',
+    text: '수업 자료에 필기하고 설명 과정을 반복해서 쓰는 분께 가장 잘 맞아요. 한 번 쓴 풀이를 쓴 순서 그대로 다시 보여 주세요.',
   },
   {
     icon: 'highlighter',
-    title: '학생',
-    text: '정답만 남기지 말고 풀이 과정을 다시 따라가 보세요. 오답을 정리하고 시험 전에 복습하기 좋아요.',
+    title: '학생·수험생',
+    text: '강의 자료와 풀이 과정을 복습하려는 분께 좋아요. 정답만이 아니라 풀이의 흐름을 다시 따라가 보세요.',
   },
 ];
 
@@ -152,7 +147,7 @@ export default function Landing({ onStart, onLibrary }: Props) {
           <article className="lp-plan">
             <h3>무료 체험</h3>
             <p className="lp-price">
-              0원<span> · 처음 2개월</span>
+              0원<span> / 처음 2개월</span>
             </p>
             <p className="lp-for">처음 오신 모든 분</p>
             <ul>
@@ -168,7 +163,7 @@ export default function Landing({ onStart, onLibrary }: Props) {
           <article className="lp-plan">
             <h3>학생</h3>
             <p className="lp-price">
-              월 1,900원<span> · 학생 인증 시</span>
+              월 1,900원<span> / 학생 인증 시</span>
             </p>
             <p className="lp-for">재학 중인 학생</p>
             <ul>
@@ -184,7 +179,7 @@ export default function Landing({ onStart, onLibrary }: Props) {
             <span className="lp-badge">추천</span>
             <h3>Pro</h3>
             <p className="lp-price">
-              월 3,900원<span> · 연 결제 시 월 2,900원</span>
+              월 3,900원<span> / 연 결제 시 월 2,900원</span>
             </p>
             <p className="lp-for">선생님·학원 강사 등 학생 외 모든 분</p>
             <ul>

@@ -1,9 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Board, DocumentRecord, Orientation, PaperKind } from '../types';
+import type { Board, DocumentRecord, Folder, Orientation, PaperKind } from '../types';
 import { fingerprint, openPdf, pdfErrorMessage } from '../utils/pdf';
 import { documentFormat, documentFormatLabel } from '../utils/document';
 import { pageAspect, PAPERS, paperStyle } from '../utils/paper';
-import { deleteBoard, deleteDocument, loadBoards, loadDocuments, saveBoard, saveDocument } from '../utils/storage';
+import {
+  deleteBoard,
+  deleteDocument,
+  deleteFolder,
+  loadBoards,
+  loadDocuments,
+  loadFolders,
+  saveBoard,
+  saveDocument,
+  saveFolder,
+} from '../utils/storage';
 import Icon from './Icon';
 import Logo from './Logo';
 
@@ -33,6 +43,8 @@ function formatDate(value: string): string {
 export default function Library({ onOpen, onHome }: Props) {
   const [documents, setDocuments] = useState<DocumentRecord[]>([]);
   const [boards, setBoards] = useState<Board[]>([]);
+  const [folders, setFolders] = useState<Folder[]>([]);
+  const [currentFolder, setCurrentFolder] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
@@ -44,9 +56,10 @@ export default function Library({ onOpen, onHome }: Props) {
   async function refresh() {
     setLoading(true);
     try {
-      const [nextDocuments, nextBoards] = await Promise.all([loadDocuments(), loadBoards()]);
+      const [nextDocuments, nextBoards, nextFolders] = await Promise.all([loadDocuments(), loadBoards(), loadFolders()]);
       setDocuments(nextDocuments);
       setBoards(nextBoards);
+      setFolders(nextFolders);
       setError('');
     } catch (reason) {
       setError(messageFrom(reason));
@@ -82,6 +95,7 @@ export default function Library({ onOpen, onHome }: Props) {
         createdAt: now,
         updatedAt: now,
         savedAt: null,
+        folderId: currentFolder,
       };
       await saveBoard(board);
       onOpen(board, document);
@@ -175,6 +189,50 @@ export default function Library({ onOpen, onHome }: Props) {
     }
   }
 
+  async function createFolder() {
+    const name = window.prompt('새 폴더 이름을 입력하세요.', '새 폴더')?.trim();
+    if (!name) return;
+    try {
+      const folder: Folder = { id: crypto.randomUUID(), name, createdAt: new Date().toISOString() };
+      await saveFolder(folder);
+      await refresh();
+      setCurrentFolder(folder.id);
+    } catch (reason) {
+      setError(messageFrom(reason));
+    }
+  }
+
+  async function renameFolder(folder: Folder) {
+    const name = window.prompt('폴더 이름을 바꿔요.', folder.name)?.trim();
+    if (!name || name === folder.name) return;
+    try {
+      await saveFolder({ ...folder, name });
+      await refresh();
+    } catch (reason) {
+      setError(messageFrom(reason));
+    }
+  }
+
+  async function removeFolder(folder: Folder) {
+    if (!window.confirm(`"${folder.name}" 폴더를 삭제할까요? 안에 있는 노트는 삭제되지 않고 최상위로 옮겨져요.`)) return;
+    try {
+      await deleteFolder(folder.id);
+      if (currentFolder === folder.id) setCurrentFolder(null);
+      await refresh();
+    } catch (reason) {
+      setError(messageFrom(reason));
+    }
+  }
+
+  async function moveBoard(board: Board, folderId: string | null) {
+    try {
+      await saveBoard({ ...board, folderId });
+      await refresh();
+    } catch (reason) {
+      setError(messageFrom(reason));
+    }
+  }
+
   function handleOpen(board: Board) {
     const document = documents.find((item) => item.id === board.documentId);
     if (!document) {
@@ -184,6 +242,13 @@ export default function Library({ onOpen, onHome }: Props) {
     onOpen(board, document);
   }
 
+  const activeFolder = folders.find((folder) => folder.id === currentFolder) ?? null;
+  const visibleBoards = boards.filter((board) => {
+    const inFolder = board.folderId && folders.some((folder) => folder.id === board.folderId) ? board.folderId : null;
+    return inFolder === (activeFolder ? activeFolder.id : null);
+  });
+  const showFolderCards = !activeFolder && folders.length > 0;
+
   return (
     <div className="lib">
       <aside className="lib-side" aria-label="보관함 메뉴">
@@ -192,10 +257,25 @@ export default function Library({ onOpen, onHome }: Props) {
           <span>T.note</span>
         </button>
         <nav>
-          <button className="lib-nav on" aria-current="page">
-            <Icon name="folder" size={20} />
-            문서
+          <button
+            className={`lib-nav${currentFolder === null ? ' on' : ''}`}
+            aria-current={currentFolder === null ? 'page' : undefined}
+            onClick={() => setCurrentFolder(null)}
+          >
+            <Icon name="notebook" size={20} />
+            모든 문서
           </button>
+          {folders.map((folder) => (
+            <button
+              key={folder.id}
+              className={`lib-nav lib-nav-folder${currentFolder === folder.id ? ' on' : ''}`}
+              aria-current={currentFolder === folder.id ? 'page' : undefined}
+              onClick={() => setCurrentFolder(folder.id)}
+            >
+              <Icon name="folder" size={20} />
+              <span>{folder.name}</span>
+            </button>
+          ))}
           <button className="lib-nav" onClick={onHome}>
             <Icon name="home" size={20} />
             소개 화면
@@ -206,7 +286,21 @@ export default function Library({ onOpen, onHome }: Props) {
 
       <section className="lib-main">
         <div className="lib-head">
-          <h2>문서</h2>
+          <h2>
+            {activeFolder ? (
+              <>
+                <button className="lib-crumb" onClick={() => setCurrentFolder(null)}>
+                  문서
+                </button>
+                <span className="lib-crumb-sep" aria-hidden="true">
+                  ›
+                </span>
+                {activeFolder.name}
+              </>
+            ) : (
+              '문서'
+            )}
+          </h2>
           <div className="lib-new" ref={menuRef}>
             <input
               ref={fileInputRef}
@@ -252,6 +346,16 @@ export default function Library({ onOpen, onHome }: Props) {
                   <Icon name="import" size={18} />
                   불러오기 (PDF·Word·PPT·한글)
                 </button>
+                <button
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    void createFolder();
+                  }}
+                >
+                  <Icon name="folder" size={18} />
+                  폴더
+                </button>
               </div>
             )}
           </div>
@@ -261,10 +365,10 @@ export default function Library({ onOpen, onHome }: Props) {
 
         {loading ? (
           <p className="empty">보관함을 불러오는 중…</p>
-        ) : boards.length === 0 ? (
+        ) : visibleBoards.length === 0 && !showFolderCards ? (
           <div className="lib-empty">
             <div className="lib-empty-cover" aria-hidden="true" />
-            <h3>첫 노트를 만들어 보세요</h3>
+            <h3>{activeFolder ? '이 폴더는 비어 있어요' : '첫 노트를 만들어 보세요'}</h3>
             <p>빈 노트북에 바로 쓰거나, PDF·Word·PowerPoint·한글 문서를 불러와 그 위에 필기할 수 있어요.</p>
             <div className="lib-empty-actions">
               <button className="lib-new-btn" onClick={() => setDialogOpen(true)}>
@@ -278,7 +382,48 @@ export default function Library({ onOpen, onHome }: Props) {
           </div>
         ) : (
           <ul className="lib-grid">
-            {boards.map((board) => {
+            {showFolderCards &&
+              folders.map((folder) => {
+                const count = boards.filter((board) => board.folderId === folder.id).length;
+                return (
+                  <li key={folder.id} className="lib-item lib-folder">
+                    <button
+                      className="lib-card"
+                      onClick={() => setCurrentFolder(folder.id)}
+                      aria-label={`${folder.name} 폴더 열기`}
+                    >
+                      <span className="cover folder-cover">
+                        <Icon name="folder" size={64} />
+                      </span>
+                    </button>
+                    <div className="lib-meta">
+                      <div>
+                        <strong title={folder.name}>{folder.name}</strong>
+                        <span>노트 {count}개</span>
+                      </div>
+                      <span className="lib-actions">
+                        <button
+                          className="lib-del"
+                          onClick={() => void renameFolder(folder)}
+                          aria-label={`${folder.name} 이름 바꾸기`}
+                          title="이름 바꾸기"
+                        >
+                          <Icon name="pen" size={18} />
+                        </button>
+                        <button
+                          className="lib-del"
+                          onClick={() => void removeFolder(folder)}
+                          aria-label={`${folder.name} 폴더 삭제`}
+                          title="폴더 삭제"
+                        >
+                          <Icon name="trash" size={18} />
+                        </button>
+                      </span>
+                    </div>
+                  </li>
+                );
+              })}
+            {visibleBoards.map((board) => {
               const document = documents.find((item) => item.id === board.documentId);
               const isNote = document?.format === 'note';
               const strokeCount = board.pages.reduce((sum, page) => sum + page.strokes.length, 0);
@@ -306,6 +451,22 @@ export default function Library({ onOpen, onHome }: Props) {
                         {board.pages.length}쪽 · {strokeCount}획
                       </span>
                     </div>
+                    {folders.length > 0 && (
+                      <select
+                        className="lib-move"
+                        value={board.folderId ?? ''}
+                        onChange={(event) => void moveBoard(board, event.target.value || null)}
+                        aria-label={`${board.title} 폴더 이동`}
+                        title="폴더로 이동"
+                      >
+                        <option value="">폴더 없음</option>
+                        {folders.map((folder) => (
+                          <option key={folder.id} value={folder.id}>
+                            {folder.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                     <button
                       className="lib-del"
                       onClick={() => void handleDelete(board)}

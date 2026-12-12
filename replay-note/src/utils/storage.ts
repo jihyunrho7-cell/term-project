@@ -1,10 +1,11 @@
-import type { Board, DocumentRecord } from '../types';
+import type { Board, DocumentRecord, Folder } from '../types';
 import { documentFormat } from './document';
 
 const DATABASE_NAME = 't-note';
-const DATABASE_VERSION = 1;
+const DATABASE_VERSION = 2;
 const DOCUMENTS_STORE = 'documents';
 const BOARDS_STORE = 'boards';
+const FOLDERS_STORE = 'folders';
 
 let databasePromise: Promise<IDBDatabase> | null = null;
 
@@ -24,6 +25,9 @@ function openDatabase(): Promise<IDBDatabase> {
       if (!database.objectStoreNames.contains(BOARDS_STORE)) {
         const boards = database.createObjectStore(BOARDS_STORE, { keyPath: 'id' });
         boards.createIndex('documentId', 'documentId', { unique: false });
+      }
+      if (!database.objectStoreNames.contains(FOLDERS_STORE)) {
+        database.createObjectStore(FOLDERS_STORE, { keyPath: 'id' });
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -114,6 +118,35 @@ export async function deleteDocument(id: string): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     transaction.oncomplete = () => resolve();
     transaction.onerror = () => reject(transaction.error ?? new Error('문서를 삭제하지 못했습니다.'));
+    transaction.onabort = () => reject(transaction.error ?? new Error('삭제가 취소되었습니다.'));
+  });
+}
+
+export async function loadFolders(): Promise<Folder[]> {
+  return (await getAll<Folder>(FOLDERS_STORE)).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
+export async function saveFolder(folder: Folder): Promise<void> {
+  await put(FOLDERS_STORE, folder);
+}
+
+/** 폴더를 지운다. 안에 있던 노트는 삭제하지 않고 최상위(폴더 없음)로 옮긴다. */
+export async function deleteFolder(id: string): Promise<void> {
+  const database = await openDatabase();
+  const transaction = database.transaction([FOLDERS_STORE, BOARDS_STORE], 'readwrite');
+  transaction.objectStore(FOLDERS_STORE).delete(id);
+  const boardStore = transaction.objectStore(BOARDS_STORE);
+  const cursorRequest = boardStore.openCursor();
+  cursorRequest.onsuccess = () => {
+    const cursor = cursorRequest.result;
+    if (!cursor) return;
+    const board = cursor.value as Board;
+    if (board.folderId === id) cursor.update({ ...board, folderId: null });
+    cursor.continue();
+  };
+  await new Promise<void>((resolve, reject) => {
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error ?? new Error('폴더를 삭제하지 못했습니다.'));
     transaction.onabort = () => reject(transaction.error ?? new Error('삭제가 취소되었습니다.'));
   });
 }

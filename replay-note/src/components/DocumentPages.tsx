@@ -352,7 +352,7 @@ export function OfficeDocumentSurface({
             height: '100%',
             zIndex: '20',
             pointerEvents: 'auto',
-            touchAction: 'pan-y',
+            touchAction: 'none',
           });
           canvas.addEventListener('pointerdown', (event) => {
             handlersRef.current.onDrawStart(canvas!, event, pageNumber);

@@ -48,4 +48,12 @@ export type Board = {
   createdAt: string;
   updatedAt: string;
   savedAt: string | null;
+  /** 들어 있는 폴더 id. 없거나 null이면 최상위 */
+  folderId?: string | null;
+};
+
+export type Folder = {
+  id: string;
+  name: string;
+  createdAt: string;
 };

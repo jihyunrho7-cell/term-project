@@ -615,7 +615,11 @@ button.active {
 .ink-canvas {
   z-index: 1;
   cursor: crosshair;
-  touch-action: pan-y;
+  /* 펜(애플 펜슬 등)의 세로 획이 화면 스크롤로 가로채이지 않게 한다. 손가락 스크롤은 Editor에서 직접 처리. */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .ink-canvas.eraser-cursor {
@@ -2051,3 +2055,46 @@ button.active {
 .sel-handle.h1 { top: -7px; right: -7px; }
 .sel-handle.h2 { right: -7px; bottom: -7px; }
 .sel-handle.h3 { bottom: -7px; left: -7px; }
+
+/* 폴더 */
+.lib-nav-folder span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lib-crumb {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #7b8494;
+  font: inherit;
+  cursor: pointer;
+}
+.lib-crumb:hover {
+  color: var(--gn-blue);
+}
+.lib-crumb-sep {
+  margin: 0 10px;
+  color: #b4bac6;
+}
+.lib-meta > .lib-actions {
+  display: flex;
+  flex: none;
+}
+.lib-folder .cover.folder-cover {
+  display: grid;
+  place-items: center;
+  background: #eaf2fd;
+  color: #5b8fd0;
+  border: 1px solid #d3e3f8;
+}
+.lib-move {
+  flex: none;
+  max-width: 96px;
+  padding: 3px 4px;
+  border: 1px solid #dfe3ea;
+  border-radius: 8px;
+  background: #fff;
+  color: #5b6577;
+  font-size: 0.75rem;
+}
