@@ -181,7 +181,7 @@ export default function Market() {
               role="tab"
               aria-selected={tab === 'fav'}
               className={`mk-fav${tab === 'fav' ? ' on' : ''}`}
-              onClick={() => setTab('fav')}
+              onClick={() => setTab(tab === 'fav' ? 'home' : 'fav')}
             >
               <HeartIcon /> 즐겨찾기 {liked.size > 0 && <b>{liked.size}</b>}
             </button>
