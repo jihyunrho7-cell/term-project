@@ -2098,3 +2098,103 @@ button.active {
   color: #5b6577;
   font-size: 0.75rem;
 }
+
+/* 마켓 (출시 예정 예시 화면) */
+.lib-main[hidden] {
+  display: none;
+}
+.market-soon {
+  margin-left: 10px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #fff4d6;
+  color: #9a6a00;
+  font-size: 0.8rem;
+  font-weight: 700;
+  vertical-align: middle;
+}
+.market-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 999px;
+  background: #eef1f6;
+}
+.market-tabs button {
+  padding: 8px 18px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #4a5366;
+  font-weight: 700;
+  cursor: pointer;
+}
+.market-tabs button.on {
+  background: #fff;
+  color: var(--gn-blue);
+  box-shadow: 0 1px 6px rgba(30, 60, 120, 0.15);
+}
+.market-note {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin: 18px 0 8px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: #f1f6fe;
+  color: #3b4a63;
+  font-size: 0.9rem;
+  line-height: 1.6;
+}
+.market-note svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--gn-blue);
+}
+.market-thumb {
+  position: relative;
+  display: block;
+  aspect-ratio: 3 / 4;
+  border: 1px solid #dfe3ea;
+  border-radius: 6px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+.market-tag,
+.market-example {
+  position: absolute;
+  top: 8px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+.market-tag {
+  left: 8px;
+  background: rgba(255, 255, 255, 0.92);
+  color: #3b4a63;
+}
+.market-example {
+  right: 8px;
+  background: #fff4d6;
+  color: #9a6a00;
+}
+.lib-meta > .market-price {
+  flex: none;
+  color: var(--gn-blue);
+  font-size: 0.9rem;
+  font-weight: 800;
+}
+.market-buy {
+  width: 100%;
+  margin-top: 8px;
+}
+.market-sell {
+  max-width: 520px;
+  margin-top: 24px;
+}
+.market-sell ol {
+  margin: 12px 0 22px;
+  padding-left: 20px;
+  color: #3b4a63;
+  line-height: 1.9;
+}

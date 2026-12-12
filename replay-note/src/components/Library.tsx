@@ -16,6 +16,7 @@ import {
 } from '../utils/storage';
 import Icon from './Icon';
 import Logo from './Logo';
+import Market from './Market';
 
 type Props = {
   onOpen: (board: Board, document: DocumentRecord) => void;
@@ -45,6 +46,7 @@ export default function Library({ onOpen, onHome }: Props) {
   const [boards, setBoards] = useState<Board[]>([]);
   const [folders, setFolders] = useState<Folder[]>([]);
   const [currentFolder, setCurrentFolder] = useState<string | null>(null);
+  const [section, setSection] = useState<'docs' | 'market'>('docs');
   const [loading, setLoading] = useState(true);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
@@ -258,9 +260,12 @@ export default function Library({ onOpen, onHome }: Props) {
         </button>
         <nav>
           <button
-            className={`lib-nav${currentFolder === null ? ' on' : ''}`}
-            aria-current={currentFolder === null ? 'page' : undefined}
-            onClick={() => setCurrentFolder(null)}
+            className={`lib-nav${section === 'docs' && currentFolder === null ? ' on' : ''}`}
+            aria-current={section === 'docs' && currentFolder === null ? 'page' : undefined}
+            onClick={() => {
+              setSection('docs');
+              setCurrentFolder(null);
+            }}
           >
             <Icon name="notebook" size={20} />
             모든 문서
@@ -268,14 +273,25 @@ export default function Library({ onOpen, onHome }: Props) {
           {folders.map((folder) => (
             <button
               key={folder.id}
-              className={`lib-nav lib-nav-folder${currentFolder === folder.id ? ' on' : ''}`}
-              aria-current={currentFolder === folder.id ? 'page' : undefined}
-              onClick={() => setCurrentFolder(folder.id)}
+              className={`lib-nav lib-nav-folder${section === 'docs' && currentFolder === folder.id ? ' on' : ''}`}
+              aria-current={section === 'docs' && currentFolder === folder.id ? 'page' : undefined}
+              onClick={() => {
+                setSection('docs');
+                setCurrentFolder(folder.id);
+              }}
             >
               <Icon name="folder" size={20} />
               <span>{folder.name}</span>
             </button>
           ))}
+          <button
+            className={`lib-nav${section === 'market' ? ' on' : ''}`}
+            aria-current={section === 'market' ? 'page' : undefined}
+            onClick={() => setSection('market')}
+          >
+            <Icon name="market" size={20} />
+            마켓
+          </button>
           <button className="lib-nav" onClick={onHome}>
             <Icon name="home" size={20} />
             소개 화면
@@ -284,7 +300,8 @@ export default function Library({ onOpen, onHome }: Props) {
         <p className="lib-side-note">문서와 필기는 이 기기에만 저장돼요.</p>
       </aside>
 
-      <section className="lib-main">
+      {section === 'market' && <Market />}
+      <section className="lib-main" hidden={section === 'market'}>
         <div className="lib-head">
           <h2>
             {activeFolder ? (

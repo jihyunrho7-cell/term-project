@@ -1,5 +1,38 @@
+import { useEffect, useRef } from 'react';
 import '../landing.css';
 import Icon, { type IconName } from './Icon';
+import Showcase from './Showcase';
+
+const REVEAL_TARGETS =
+  '.lp-section > *, .lp-audience article, .lp-features li, .lp-steps li, .lp-plan, .sc-tabs, .sc-stage, .lp-bottom > *';
+
+/** 화면을 내리면 요소가 아래에서 부드럽게 나타나게 한다. 모션 줄이기 설정에서는 쓰지 않는다. */
+function useScrollReveal(root: React.RefObject<HTMLDivElement | null>) {
+  useEffect(() => {
+    const container = root.current;
+    if (!container || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return undefined;
+    if (!('IntersectionObserver' in window)) return undefined;
+    const items = Array.from(container.querySelectorAll<HTMLElement>(REVEAL_TARGETS));
+    items.forEach((item) => {
+      const siblings = Array.from(item.parentElement?.children ?? []).filter((el) => el.matches(REVEAL_TARGETS));
+      item.style.setProperty('--reveal-delay', `${Math.min(siblings.indexOf(item), 5) * 80}ms`);
+      item.classList.add('reveal');
+    });
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add('in');
+            observer.unobserve(entry.target);
+          }
+        });
+      },
+      { threshold: 0.12, rootMargin: '0px 0px -6% 0px' },
+    );
+    items.forEach((item) => observer.observe(item));
+    return () => observer.disconnect();
+  }, [root]);
+}
 
 type Props = {
   onStart: () => void;
@@ -61,8 +94,10 @@ const STEPS = [
 const COMING = ['텍스트 상자', '이미지 삽입', '올가미 선택', '판 파일 내보내기', '필기 입힌 PDF 저장'];
 
 export default function Landing({ onStart, onLibrary }: Props) {
+  const rootRef = useRef<HTMLDivElement>(null);
+  useScrollReveal(rootRef);
   return (
-    <div className="lp">
+    <div className="lp" ref={rootRef}>
       <section className="lp-hero">
         <p className="lp-eyebrow">수업 판서를 과정까지 남기는 노트</p>
         <h1>
@@ -86,6 +121,8 @@ export default function Landing({ onStart, onLibrary }: Props) {
         <p className="lp-note">가입 없이 바로 시작 · 문서는 내 기기에만 저장돼요</p>
         <DemoScreen />
       </section>
+
+      <Showcase />
 
       <section className="lp-section" aria-labelledby="who">
         <p className="lp-kicker">대상</p>

@@ -26,6 +26,7 @@ export type IconName =
   | 'trash'
   | 'folder'
   | 'check'
+  | 'market'
   | 'eraser-stroke'
   | 'select';
 
@@ -147,6 +148,7 @@ const PATHS: Record<IconName, ReactNode> = {
   ),
   folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />,
   check: <path d="m5 12 5 5L20 7" />,
+  market: <path d="M4 9l1.5-5h13L20 9M4 9v10h16V9M4 9h16M9 19v-5h6v5" />,
   select: (
     <>
       <path d="M4 4h3M10 4h3M17 4h3v3M20 10v3M4 10v3M4 17v3h3M10 20h3" strokeDasharray="0.1 0" />
