@@ -1,0 +1,163 @@
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, 'Segoe UI', 'Malgun Gothic', sans-serif;
+  color: #1f2937;
+  background: #f8fafc;
+}
+
+.app {
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 16px 20px 40px;
+}
+
+.header h1 {
+  margin: 0;
+  font-size: 1.6rem;
+}
+.header p {
+  margin: 4px 0 16px;
+  color: #6b7280;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.between {
+  justify-content: space-between;
+}
+
+button {
+  font: inherit;
+  padding: 6px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #fff;
+  cursor: pointer;
+}
+button:hover:not(:disabled) {
+  background: #f1f5f9;
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+button.primary {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #fff;
+}
+button.primary:hover:not(:disabled) {
+  background: #1d4ed8;
+}
+button.danger {
+  color: #b91c1c;
+  border-color: #fecaca;
+}
+button.active {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 2px #bfdbfe;
+}
+
+.title-input {
+  font: inherit;
+  padding: 6px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  min-width: 200px;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0;
+}
+.sep {
+  width: 1px;
+  height: 22px;
+  background: #cbd5e1;
+  margin: 0 4px;
+}
+.swatch {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 50%;
+}
+
+.canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #fff;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  touch-action: none; /* 터치·펜 필기 시 화면 스크롤 방지 */
+  cursor: crosshair;
+}
+
+.progress {
+  flex: 1;
+  min-width: 120px;
+}
+.muted {
+  color: #6b7280;
+  font-size: 0.9rem;
+}
+
+.msg {
+  margin: 8px 0;
+  color: #166534;
+}
+.msg.error {
+  color: #b91c1c;
+}
+
+.empty {
+  padding: 32px 0;
+  text-align: center;
+  color: #6b7280;
+}
+
+.board-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.board-list li {
+  display: flex;
+  gap: 8px;
+}
+.board-open {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  text-align: left;
+}
+.board-open span {
+  color: #6b7280;
+  font-size: 0.85rem;
+}
+
+@media (max-width: 768px) {
+  .app {
+    padding: 12px;
+  }
+  .title-input {
+    min-width: 140px;
+  }
+}
