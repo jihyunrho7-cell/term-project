@@ -79,6 +79,52 @@ export function drawLiveSegment(
   ctx.restore();
 }
 
+export type ShapeKind = 'free' | 'line' | 'rect' | 'ellipse';
+
+type XY = { x: number; y: number };
+
+/** 도형을 획(점 목록)으로 만든다. 재생할 때 그려지는 과정이 보이도록 시간(t)을 점마다 나눠 준다. */
+export function shapePoints(
+  kind: Exclude<ShapeKind, 'free'>,
+  from: XY,
+  to: XY,
+  startTime: number,
+  duration = 400,
+): Point[] {
+  const path: XY[] = [];
+  const side = (a: XY, b: XY, steps: number, skipFirst: boolean) => {
+    for (let index = skipFirst ? 1 : 0; index <= steps; index += 1) {
+      const ratio = index / steps;
+      path.push({ x: a.x + (b.x - a.x) * ratio, y: a.y + (b.y - a.y) * ratio });
+    }
+  };
+
+  if (kind === 'line') {
+    side(from, to, 24, false);
+  } else if (kind === 'rect') {
+    const corners: XY[] = [from, { x: to.x, y: from.y }, to, { x: from.x, y: to.y }, from];
+    for (let index = 0; index < 4; index += 1) side(corners[index], corners[index + 1], 16, index > 0);
+  } else {
+    const cx = (from.x + to.x) / 2;
+    const cy = (from.y + to.y) / 2;
+    const rx = Math.abs(to.x - from.x) / 2;
+    const ry = Math.abs(to.y - from.y) / 2;
+    const steps = 72;
+    for (let index = 0; index <= steps; index += 1) {
+      const angle = -Math.PI / 2 + (index / steps) * Math.PI * 2;
+      path.push({ x: cx + rx * Math.cos(angle), y: cy + ry * Math.sin(angle) });
+    }
+  }
+
+  const last = Math.max(1, path.length - 1);
+  return path.map((point, index) => ({
+    x: Math.round(point.x),
+    y: Math.round(point.y),
+    t: startTime + Math.round((index / last) * duration),
+    pressure: 0.5,
+  }));
+}
+
 export function pageDuration(strokes: Stroke[]): number {
   return strokes.reduce((latest, stroke) => {
     const last = stroke.points[stroke.points.length - 1];

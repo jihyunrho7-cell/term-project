@@ -30,6 +30,7 @@ type PdfDocumentPagesProps = DrawHandlers & {
   playhead: number;
   isAnimating: boolean;
   tool: Tool;
+  zoom: number;
   onActivePage: (pageNumber: number) => void;
   onRenderError: (reason: unknown) => void;
 };
@@ -42,6 +43,7 @@ export function PdfDocumentPages({
   playhead,
   isAnimating,
   tool,
+  zoom,
   onActivePage,
   onRenderError,
   onDrawStart,
@@ -78,6 +80,7 @@ export function PdfDocumentPages({
             strokes={page?.strokes ?? []}
             playhead={visiblePlayhead}
             tool={tool}
+            zoom={zoom}
             onVisibility={handleVisibility}
             onRenderError={onRenderError}
             onDrawStart={onDrawStart}
@@ -96,9 +99,12 @@ type PdfPageSurfaceProps = DrawHandlers & {
   strokes: Stroke[];
   playhead?: number;
   tool: Tool;
+  zoom: number;
   onVisibility: (pageNumber: number, ratio: number) => void;
   onRenderError: (reason: unknown) => void;
 };
+
+const MAX_CANVAS_SIDE = 4096;
 
 function PdfPageSurface({
   document,
@@ -106,6 +112,7 @@ function PdfPageSurface({
   strokes,
   playhead,
   tool,
+  zoom,
   onVisibility,
   onRenderError,
   onDrawStart,
@@ -115,6 +122,8 @@ function PdfPageSurface({
   const pageWrapRef = useRef<HTMLDivElement>(null);
   const pdfCanvasRef = useRef<HTMLCanvasElement>(null);
   const inkCanvasRef = useRef<HTMLCanvasElement>(null);
+  const inkStateRef = useRef({ strokes, playhead });
+  inkStateRef.current = { strokes, playhead };
 
   useEffect(() => {
     const wrapper = pageWrapRef.current;
@@ -132,6 +141,7 @@ function PdfPageSurface({
   useEffect(() => {
     const wrapper = pageWrapRef.current;
     if (!wrapper || !pdfCanvasRef.current || !inkCanvasRef.current) return;
+    const stage = wrapper.closest<HTMLElement>('.document-reading-stage');
     let cancelled = false;
     let isNearViewport = false;
     let renderTask: { cancel: () => void; promise: Promise<void> } | null = null;
@@ -146,12 +156,17 @@ function PdfPageSurface({
         const page = await document.getPage(pageNumber);
         if (cancelled || currentGeneration !== generation) return;
         const base = page.getViewport({ scale: 1 });
-        const availableWidth = Math.max(
-          280,
-          Math.min(wrapper.parentElement?.clientWidth ?? 900, 1100),
+        const stageWidth = (stage ?? wrapper.parentElement)?.clientWidth ?? 900;
+        const fitWidth = Math.max(280, Math.min(stageWidth - 48, 1100));
+        const viewport = page.getViewport({ scale: (fitWidth * zoom) / base.width });
+        const outputScale = Math.max(
+          0.5,
+          Math.min(
+            window.devicePixelRatio || 1,
+            2,
+            MAX_CANVAS_SIDE / Math.max(viewport.width, viewport.height),
+          ),
         );
-        const viewport = page.getViewport({ scale: availableWidth / base.width });
-        const outputScale = Math.min(window.devicePixelRatio || 1, 2);
         const pdfCanvas = pdfCanvasRef.current;
         const inkCanvas = inkCanvasRef.current;
         if (!pdfCanvas || !inkCanvas) return;
@@ -167,6 +182,7 @@ function PdfPageSurface({
         wrapper.style.width = `${viewport.width}px`;
         wrapper.style.height = `${viewport.height}px`;
 
+        redrawPage(inkCanvas, inkStateRef.current.strokes, inkStateRef.current.playhead);
         const context = pdfCanvas.getContext('2d');
         if (!context) throw new Error('PDF 화면을 준비하지 못했습니다.');
         const task = page.render({
@@ -191,7 +207,8 @@ function PdfPageSurface({
     const resizeObserver = new ResizeObserver(() => {
       if (isNearViewport) renderPage();
     });
-    if (wrapper.parentElement) resizeObserver.observe(wrapper.parentElement);
+    const observed = stage ?? wrapper.parentElement;
+    if (observed) resizeObserver.observe(observed);
     return () => {
       cancelled = true;
       generation += 1;
@@ -199,7 +216,7 @@ function PdfPageSurface({
       resizeObserver.disconnect();
       renderTask?.cancel();
     };
-  }, [document, onRenderError, pageNumber]);
+  }, [document, onRenderError, pageNumber, zoom]);
 
   useEffect(() => {
     const canvas = inkCanvasRef.current;
@@ -231,6 +248,7 @@ type OfficeDocumentSurfaceProps = DrawHandlers & {
   playhead: number;
   isAnimating: boolean;
   tool: Tool;
+  zoom: number;
   onPageCount: (count: number) => void;
   onActivePage: (pageNumber: number) => void;
   onError: (reason: unknown) => void;
@@ -245,6 +263,7 @@ export function OfficeDocumentSurface({
   playhead,
   isAnimating,
   tool,
+  zoom,
   onPageCount,
   onActivePage,
   onError,
@@ -437,7 +456,11 @@ export function OfficeDocumentSurface({
 
   return (
     <div className="office-stage document-pages">
-      <div className="office-viewer" ref={viewerRef}>
+      <div
+        className="office-viewer"
+        ref={viewerRef}
+        style={{ zoom, '--office-zoom': zoom } as React.CSSProperties}
+      >
         {format !== 'ppt' && (
           <FileViewer
             file={file}
