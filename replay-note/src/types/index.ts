@@ -18,6 +18,10 @@ export type Stroke = {
   width: number;
   paragraph: number;
   points: Point[];
+  /** 레이어 쌓는 순서(클수록 위). 없으면 시간 순서 */
+  layerRank?: number;
+  /** 소속 레이어 그룹 id. 없으면 기본 그룹 */
+  groupId?: string;
 };
 
 export type BoardPage = {
@@ -52,6 +56,8 @@ export type Board = {
   folderId?: string | null;
   /** 3초 구간 이름 직접 지정: 키는 "쪽:구간번호" */
   groupNames?: Record<string, string>;
+  /** 레이어 그룹 목록. 없으면 기본 "레이어 그룹 1" 하나 */
+  layerGroups?: { id: string; name: string }[];
 };
 
 export type Folder = {

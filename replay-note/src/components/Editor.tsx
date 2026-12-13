@@ -161,6 +161,34 @@ function layerOf(stroke: Stroke, layerCount: number): number {
   return Math.max(0, Math.min(layerCount - 1, index));
 }
 
+const DEFAULT_GROUP_ID = 'g1';
+const DEFAULT_GROUPS = [{ id: DEFAULT_GROUP_ID, name: '레이어 그룹 1' }];
+
+type LayerInfo = { index: number; strokes: Stroke[]; rank: number; groupId: string };
+
+/** 쪽의 획을 3초 구간(레이어)별로 묶고, 쌓는 순서(rank)와 소속 그룹을 계산한다. 비어 있는 구간은 만들지 않는다. */
+function buildLayers(pageStrokes: Stroke[], layerCount: number, groups: { id: string }[]): LayerInfo[] {
+  const buckets = new Map<number, Stroke[]>();
+  for (const stroke of pageStrokes) {
+    const index = layerOf(stroke, layerCount);
+    const list = buckets.get(index);
+    if (list) list.push(stroke);
+    else buckets.set(index, [stroke]);
+  }
+  return [...buckets.entries()]
+    .map(([index, list]) => {
+      const ranked = list.find((stroke) => stroke.layerRank !== undefined);
+      const grouped = list.find((stroke) => stroke.groupId && groups.some((group) => group.id === stroke.groupId));
+      return {
+        index,
+        strokes: list,
+        rank: ranked?.layerRank ?? 1000 + index,
+        groupId: grouped?.groupId ?? DEFAULT_GROUP_ID,
+      };
+    })
+    .sort((a, b) => a.rank - b.rank || a.index - b.index);
+}
+
 /** 레이어 한 장의 작은 미리보기: 그 3초 동안 쓴 획만 그려서 보여 준다. */
 function LayerThumb({ strokes, aspect }: { strokes: Stroke[]; aspect: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -248,6 +276,8 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
   const playEndRef = useRef<number | null>(null);
   const [hiddenLayers, setHiddenLayers] = useState<number[]>([]);
   const [layerView, setLayerView] = useState(false);
+  const [hiddenGroups, setHiddenGroups] = useState<string[]>([]);
+  const [collapsedGroups, setCollapsedGroups] = useState<string[]>([]);
   speedRef.current = speed;
   boardRef.current = board;
 
@@ -451,6 +481,7 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
       setProgress(0);
     }
     setHiddenLayers([]);
+    setHiddenGroups([]);
     setActivePage(pageNumber);
     canvas.setPointerCapture(event.pointerId);
     const pageStrokes = boardRef.current.pages.find((page) => page.pageNumber === pageNumber)?.strokes ?? [];
@@ -688,6 +719,85 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
     setHasUnsavedChanges(true);
   }
 
+  /** 레이어 작업은 모두 획을 바꾸는 방식이라 위쪽/패널의 실행 취소·다시 실행으로 되돌릴 수 있다. */
+  function editLayers(change: (all: LayerInfo[], pageStrokes: Stroke[]) => Stroke[]) {
+    const original = pageStrokesOf(activePage);
+    const count = Math.ceil(pageDuration(original) / PLAYBACK_SEGMENT_MS);
+    const next = change(buildLayers(original, count, layerGroups), original);
+    pushHistory(activePage, original);
+    updateStrokes(activePage, next);
+    setSelection(null);
+  }
+
+  function moveLayerOrder(index: number, direction: 'up' | 'down') {
+    editLayers((all, pageStrokes) => {
+      const target = all.find((layer) => layer.index === index);
+      if (!target) return pageStrokes;
+      const peers = all.filter((layer) => layer.groupId === target.groupId);
+      const position = peers.findIndex((layer) => layer.index === index);
+      const other = peers[position + (direction === 'up' ? 1 : -1)];
+      if (!other) return pageStrokes;
+      const order = all.map((layer) => layer.index);
+      const a = order.indexOf(target.index);
+      const b = order.indexOf(other.index);
+      [order[a], order[b]] = [order[b], order[a]];
+      const rankOf = new Map(order.map((layerIndex, rank) => [layerIndex, rank]));
+      const count = Math.ceil(pageDuration(pageStrokes) / PLAYBACK_SEGMENT_MS);
+      return pageStrokes.map((stroke) => ({ ...stroke, layerRank: rankOf.get(layerOf(stroke, count)) }));
+    });
+  }
+
+  function deleteLayer(index: number) {
+    editLayers((_all, pageStrokes) => {
+      const count = Math.ceil(pageDuration(pageStrokes) / PLAYBACK_SEGMENT_MS);
+      return pageStrokes.filter((stroke) => layerOf(stroke, count) !== index);
+    });
+    setHiddenLayers((previous) => previous.filter((item) => item !== index));
+    setNotice(`레이어 ${index + 1}을 삭제했어요. 실행 취소로 되돌릴 수 있어요.`);
+  }
+
+  function moveLayerToGroup(index: number, groupId: string) {
+    editLayers((_all, pageStrokes) => {
+      const count = Math.ceil(pageDuration(pageStrokes) / PLAYBACK_SEGMENT_MS);
+      return pageStrokes.map((stroke) => (layerOf(stroke, count) === index ? { ...stroke, groupId } : stroke));
+    });
+  }
+
+  function addLayerGroup() {
+    setBoard((previous) => {
+      const groups = previous.layerGroups ?? DEFAULT_GROUPS;
+      const group = { id: crypto.randomUUID(), name: `레이어 그룹 ${groups.length + 1}` };
+      return { ...previous, layerGroups: [...groups, group], updatedAt: new Date().toISOString() };
+    });
+    setHasUnsavedChanges(true);
+  }
+
+  function renameLayerGroup(id: string, current: string) {
+    const name = window.prompt('레이어 그룹 이름을 입력하세요.', current)?.trim();
+    if (!name) return;
+    setBoard((previous) => ({
+      ...previous,
+      layerGroups: (previous.layerGroups ?? DEFAULT_GROUPS).map((group) => (group.id === id ? { ...group, name } : group)),
+      updatedAt: new Date().toISOString(),
+    }));
+    setHasUnsavedChanges(true);
+  }
+
+  function removeLayerGroup(id: string) {
+    if (id === DEFAULT_GROUP_ID) return;
+    if (!window.confirm('이 레이어 그룹을 삭제할까요? 안에 있던 레이어는 "레이어 그룹 1"로 옮겨져요.')) return;
+    setBoard((previous) => ({
+      ...previous,
+      layerGroups: (previous.layerGroups ?? DEFAULT_GROUPS).filter((group) => group.id !== id),
+      pages: previous.pages.map((page) => ({
+        ...page,
+        strokes: page.strokes.map((stroke) => (stroke.groupId === id ? { ...stroke, groupId: undefined } : stroke)),
+      })),
+      updatedAt: new Date().toISOString(),
+    }));
+    setHasUnsavedChanges(true);
+  }
+
   function seek(value: number) {
     playEndRef.current = null;
     const next = Math.max(0, Math.min(1, value)) * duration;
@@ -709,23 +819,25 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
     setDocumentError(messageFrom(reason));
   }, []);
   const isAnimating = isPlaying || isPaused;
+  const layerGroups = board.layerGroups ?? DEFAULT_GROUPS;
   const displayBoard = useMemo(() => {
-    if (hiddenLayers.length === 0) return board;
-    return {
-      ...board,
-      pages: board.pages.map((page) =>
-        page.pageNumber === activePage
-          ? {
-              ...page,
-              strokes: page.strokes.filter(
-                (stroke) => !hiddenLayers.includes(layerOf(stroke, Math.ceil(pageDuration(page.strokes) / PLAYBACK_SEGMENT_MS))),
-              ),
-            }
-          : page,
-      ),
-    };
-  }, [board, hiddenLayers, activePage]);
+    const page = board.pages.find((item) => item.pageNumber === activePage);
+    if (!page) return board;
+    const hasRank = page.strokes.some((stroke) => stroke.layerRank !== undefined);
+    if (!hasRank && hiddenLayers.length === 0 && hiddenGroups.length === 0) return board;
+    const count = Math.ceil(pageDuration(page.strokes) / PLAYBACK_SEGMENT_MS);
+    const info = new Map(buildLayers(page.strokes, count, board.layerGroups ?? DEFAULT_GROUPS).map((layer) => [layer.index, layer]));
+    const visible = page.strokes.filter((stroke) => {
+      const layer = info.get(layerOf(stroke, count));
+      return !layer || (!hiddenLayers.includes(layer.index) && !hiddenGroups.includes(layer.groupId));
+    });
+    const ordered = hasRank
+      ? [...visible].sort((a, b) => (info.get(layerOf(a, count))?.rank ?? 0) - (info.get(layerOf(b, count))?.rank ?? 0))
+      : visible;
+    return { ...board, pages: board.pages.map((item) => (item.pageNumber === activePage ? { ...item, strokes: ordered } : item)) };
+  }, [board, hiddenLayers, hiddenGroups, activePage]);
   const layerAspect = pageAspect(document.orientation ?? 'portrait');
+  const layerList = buildLayers(strokes, segmentCount, layerGroups);
 
   const activeTool: ToolKey = handMode
     ? 'hand'
@@ -1582,77 +1694,170 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
             <button className="layer-view-btn" onClick={() => setLayerView((value) => !value)} aria-pressed={layerView}>
               {layerView ? '← 문서 화면으로 돌아가기' : '레이어 화면으로 보기'}
             </button>
-            <p className="timeline-label">레이어 (3초마다 한 장)</p>
-            <ol className="timeline-groups layers" aria-label="3초 단위 레이어">
-              {Array.from({ length: segmentCount }, (_, i) => segmentCount - 1 - i).map((index) => {
-                const start = index * PLAYBACK_SEGMENT_MS;
-                const end = Math.min(start + PLAYBACK_SEGMENT_MS, duration);
-                const currentSegment = Math.min(
-                  segmentCount - 1,
-                  Math.floor(playbackHead / PLAYBACK_SEGMENT_MS),
-                );
-                const inGroup = strokes.filter((stroke) => layerOf(stroke, segmentCount) === index);
-                const customName = board.groupNames?.[`${activePage}:${index}`];
-                const name = customName ?? autoGroupName(inGroup);
-                const hidden = hiddenLayers.includes(index);
-                const disabled = duration === 0 || isDrawing;
-                return (
-                  <li
-                    key={start}
-                    className={`timeline-group layer${index === currentSegment ? ' current' : ''}${hidden ? ' hidden-layer' : ''}`}
-                  >
-                    <button
-                      className="tg-icon eye"
-                      onClick={() =>
-                        setHiddenLayers((previous) =>
-                          previous.includes(index) ? previous.filter((item) => item !== index) : [...previous, index],
-                        )
-                      }
-                      disabled={isDrawing}
-                      aria-pressed={!hidden}
-                      aria-label={`레이어 ${index + 1} ${hidden ? '보이기' : '숨기기'}`}
-                      title={hidden ? '보이기' : '숨기기'}
-                    >
-                      {hidden ? '◌' : '◉'}
-                    </button>
-                    <button
-                      className="tg-main"
-                      onClick={() => seek(start / duration)}
-                      disabled={disabled}
-                      aria-label={`레이어 ${index + 1} ${name}, ${formatPreciseTime(start)}부터 ${formatPreciseTime(end)}까지, 획 ${inGroup.length}개`}
-                      aria-current={index === currentSegment ? 'time' : undefined}
-                    >
-                      <LayerThumb strokes={inGroup} aspect={layerAspect} />
-                      <span className="tg-text">
-                        <b>레이어 {index + 1}</b>
-                        <small>
-                          {name} · {formatTime(start)}–{formatTime(Math.ceil(end / 1000) * 1000)} · 획 {inGroup.length}
-                        </small>
-                      </span>
-                    </button>
-                    <button
-                      className="tg-icon"
-                      onClick={() => renameGroup(index, name)}
-                      disabled={disabled}
-                      aria-label={`레이어 ${index + 1} 이름 바꾸기`}
-                      title="이름 바꾸기"
-                    >
-                      <Icon name="pen" size={14} />
-                    </button>
-                    <button
-                      className="tg-icon play"
-                      onClick={() => playGroup(index)}
-                      disabled={disabled}
-                      aria-label={`레이어 ${index + 1}만 재생`}
-                      title="이 레이어만 재생"
-                    >
-                      <Icon name="play" size={14} />
-                    </button>
-                  </li>
-                );
-              })}
-              {segmentCount === 0 && <li className="muted">필기하면 3초마다 레이어가 한 장씩 쌓여요.</li>}
-            </ol>            <label className="playback-progress">
+            <div className="layer-tools">
+              <p className="timeline-label">레이어 (3초마다 한 장)</p>
+              <span className="lt-btns">
+                <button onClick={undo} disabled={undoStack.length === 0 || isDrawing} aria-label="레이어 실행 취소" title="실행 취소 (Ctrl+Z)">
+                  <Icon name="undo" size={16} />
+                </button>
+                <button onClick={redo} disabled={redoStack.length === 0 || isDrawing} aria-label="레이어 다시 실행" title="다시 실행 (Ctrl+Y)">
+                  <Icon name="redo" size={16} />
+                </button>
+              </span>
+            </div>
+            <div className="layer-groups">
+              {segmentCount === 0 && <p className="muted">필기하면 3초마다 레이어가 한 장씩 쌓여요.</p>}
+              {segmentCount > 0 &&
+                layerGroups.map((group) => {
+                  const groupLayers = layerList.filter((layer) => layer.groupId === group.id).reverse();
+                  const groupHidden = hiddenGroups.includes(group.id);
+                  const collapsed = collapsedGroups.includes(group.id);
+                  return (
+                    <section key={group.id} className={`lgroup${groupHidden ? ' hidden-group' : ''}`}>
+                      <header>
+                        <button
+                          className="lg-fold"
+                          onClick={() =>
+                            setCollapsedGroups((previous) =>
+                              previous.includes(group.id) ? previous.filter((item) => item !== group.id) : [...previous, group.id],
+                            )
+                          }
+                          aria-expanded={!collapsed}
+                          aria-label={`${group.name} ${collapsed ? '펼치기' : '접기'}`}
+                        >
+                          {collapsed ? '▸' : '▾'}
+                        </button>
+                        <button
+                          className="tg-icon eye"
+                          onClick={() =>
+                            setHiddenGroups((previous) =>
+                              previous.includes(group.id) ? previous.filter((item) => item !== group.id) : [...previous, group.id],
+                            )
+                          }
+                          disabled={isDrawing}
+                          aria-pressed={!groupHidden}
+                          aria-label={`${group.name} ${groupHidden ? '보이기' : '숨기기'}`}
+                          title={groupHidden ? '그룹 전체 보이기' : '그룹 전체 숨기기'}
+                        >
+                          {groupHidden ? '◌' : '◉'}
+                        </button>
+                        <strong title={group.name}>{group.name}</strong>
+                        <small>{groupLayers.length}</small>
+                        <button className="tg-icon" onClick={() => renameLayerGroup(group.id, group.name)} aria-label={`${group.name} 이름 바꾸기`} title="그룹 이름 바꾸기">
+                          <Icon name="pen" size={13} />
+                        </button>
+                        {group.id !== DEFAULT_GROUP_ID && (
+                          <button className="tg-icon" onClick={() => removeLayerGroup(group.id)} aria-label={`${group.name} 삭제`} title="그룹 삭제">
+                            <Icon name="trash" size={13} />
+                          </button>
+                        )}
+                      </header>
+                      {!collapsed && (
+                        <ol className="timeline-groups layers" aria-label={`${group.name}의 레이어`}>
+                          {groupLayers.length === 0 && <li className="muted lg-empty">비어 있어요. 레이어의 "그룹" 선택으로 옮길 수 있어요.</li>}
+                          {groupLayers.map((layer, position) => {
+                            const index = layer.index;
+                            const start = index * PLAYBACK_SEGMENT_MS;
+                            const end = Math.min(start + PLAYBACK_SEGMENT_MS, duration);
+                            const currentSegment = Math.min(segmentCount - 1, Math.floor(playbackHead / PLAYBACK_SEGMENT_MS));
+                            const customName = board.groupNames?.[`${activePage}:${index}`];
+                            const name = customName ?? autoGroupName(layer.strokes);
+                            const hidden = hiddenLayers.includes(index);
+                            const disabled = duration === 0 || isDrawing;
+                            return (
+                              <li
+                                key={start}
+                                className={`timeline-group layer${index === currentSegment ? ' current' : ''}${hidden || groupHidden ? ' hidden-layer' : ''}`}
+                              >
+                                <div className="layer-row">
+                                  <button
+                                    className="tg-icon eye"
+                                    onClick={() =>
+                                      setHiddenLayers((previous) =>
+                                        previous.includes(index) ? previous.filter((item) => item !== index) : [...previous, index],
+                                      )
+                                    }
+                                    disabled={isDrawing}
+                                    aria-pressed={!hidden}
+                                    aria-label={`레이어 ${index + 1} ${hidden ? '보이기' : '숨기기'}`}
+                                    title={hidden ? '보이기' : '숨기기'}
+                                  >
+                                    {hidden ? '◌' : '◉'}
+                                  </button>
+                                  <button
+                                    className="tg-main"
+                                    onClick={() => seek(start / duration)}
+                                    disabled={disabled}
+                                    aria-label={`레이어 ${index + 1} ${name}, ${formatPreciseTime(start)}부터 ${formatPreciseTime(end)}까지, 획 ${layer.strokes.length}개`}
+                                    aria-current={index === currentSegment ? 'time' : undefined}
+                                  >
+                                    <LayerThumb strokes={layer.strokes} aspect={layerAspect} />
+                                    <span className="tg-text">
+                                      <b>레이어 {index + 1}</b>
+                                      <small>
+                                        {name} · {formatTime(start)}–{formatTime(Math.ceil(end / 1000) * 1000)} · 획 {layer.strokes.length}
+                                      </small>
+                                    </span>
+                                  </button>
+                                </div>
+                                <div className="layer-actions">
+                                  <button
+                                    className="tg-icon"
+                                    onClick={() => moveLayerOrder(index, 'up')}
+                                    disabled={disabled || position === 0}
+                                    aria-label={`레이어 ${index + 1} 위로`}
+                                    title="위로 (위에 쌓기)"
+                                  >
+                                    ▲
+                                  </button>
+                                  <button
+                                    className="tg-icon"
+                                    onClick={() => moveLayerOrder(index, 'down')}
+                                    disabled={disabled || position === groupLayers.length - 1}
+                                    aria-label={`레이어 ${index + 1} 아래로`}
+                                    title="아래로 (아래에 쌓기)"
+                                  >
+                                    ▼
+                                  </button>
+                                  {layerGroups.length > 1 && (
+                                    <select
+                                      className="lg-select"
+                                      value={layer.groupId}
+                                      onChange={(event) => moveLayerToGroup(index, event.target.value)}
+                                      disabled={disabled}
+                                      aria-label={`레이어 ${index + 1} 그룹 이동`}
+                                      title="그룹 이동"
+                                    >
+                                      {layerGroups.map((item) => (
+                                        <option key={item.id} value={item.id}>
+                                          {item.name}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  )}
+                                  <span className="lg-spacer" />
+                                  <button className="tg-icon" onClick={() => renameGroup(index, name)} disabled={disabled} aria-label={`레이어 ${index + 1} 이름 바꾸기`} title="이름 바꾸기">
+                                    <Icon name="pen" size={14} />
+                                  </button>
+                                  <button className="tg-icon play" onClick={() => playGroup(index)} disabled={disabled} aria-label={`레이어 ${index + 1}만 재생`} title="이 레이어만 재생">
+                                    <Icon name="play" size={14} />
+                                  </button>
+                                  <button className="tg-icon danger" onClick={() => deleteLayer(index)} disabled={disabled} aria-label={`레이어 ${index + 1} 삭제`} title="레이어 삭제">
+                                    <Icon name="trash" size={14} />
+                                  </button>
+                                </div>
+                              </li>
+                            );
+                          })}
+                        </ol>
+                      )}
+                    </section>
+                  );
+                })}
+              <button className="lg-add" onClick={addLayerGroup}>
+                + 레이어 그룹 추가
+              </button>
+            </div>            <label className="playback-progress">
               <span className="visually-hidden">재생 위치 이동</span>
               <input
                 type="range"

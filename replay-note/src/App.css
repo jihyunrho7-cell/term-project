@@ -3020,3 +3020,138 @@ button.active {
   flex: none;
 }
 
+
+/* 레이어 그룹 */
+.playback-panel {
+  overflow-y: auto;
+}
+.layer-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.lt-btns {
+  display: flex;
+  gap: 4px;
+}
+.lt-btns button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid #dfe3ea;
+  border-radius: 8px;
+  background: #fff;
+  color: #1d2433;
+  cursor: pointer;
+}
+.lt-btns button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.layer-groups {
+  display: grid;
+  gap: 10px;
+}
+.lgroup {
+  border: 1px solid #e3e5e8;
+  border-radius: 12px;
+  background: #fafbfc;
+}
+.lgroup > header {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 6px 6px 4px;
+}
+.lgroup > header strong {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 0.86rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lgroup > header small {
+  margin-right: 4px;
+  color: #8a93a3;
+}
+.lg-fold {
+  width: 20px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #6b7587;
+  cursor: pointer;
+}
+.lgroup.hidden-group .timeline-groups {
+  opacity: 0.5;
+}
+.lgroup .timeline-groups.layers {
+  padding: 0 6px 8px;
+  max-height: none;
+}
+.lg-empty {
+  padding: 6px 4px;
+  font-size: 0.78rem;
+}
+.timeline-group.layer {
+  display: block;
+  padding: 4px;
+}
+.timeline-group.layer .layer-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.layer-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 2px 2px 28px;
+}
+.layer-actions .tg-icon {
+  width: 24px;
+  height: 24px;
+  font-size: 0.7rem;
+}
+.lg-spacer {
+  flex: 1;
+}
+.lg-select {
+  max-width: 82px;
+  padding: 2px;
+  border: 1px solid #dfe3ea;
+  border-radius: 6px;
+  background: #fff;
+  font-size: 0.7rem;
+}
+.tg-icon.danger:hover:not(:disabled) {
+  background: #fdecec;
+  color: #c62828;
+}
+.lg-add {
+  padding: 9px 10px;
+  border: 1px dashed #d9a400;
+  border-radius: 10px;
+  background: #fffaf0;
+  color: #7a4a00;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.layer-actions {
+  flex-wrap: wrap;
+  padding-left: 4px;
+  row-gap: 4px;
+}
+.lg-select {
+  max-width: 70px;
+  flex: 0 1 70px;
+}
+.lg-spacer {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
