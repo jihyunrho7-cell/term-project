@@ -50,6 +50,8 @@ export type Board = {
   savedAt: string | null;
   /** 들어 있는 폴더 id. 없거나 null이면 최상위 */
   folderId?: string | null;
+  /** 3초 구간 이름 직접 지정: 키는 "쪽:구간번호" */
+  groupNames?: Record<string, string>;
 };
 
 export type Folder = {

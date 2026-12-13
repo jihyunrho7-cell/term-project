@@ -23,6 +23,10 @@ function defaultAspect(format: DocumentFormat, orientation?: Orientation): numbe
   return format === 'ppt' || format === 'pptx' ? 9 / 16 : 1.414;
 }
 
+export function defaultThumbAspect(format: DocumentFormat, orientation?: Orientation): number {
+  return defaultAspect(format, orientation);
+}
+
 export default function ThumbnailSidebar({
   pdf,
   format,
@@ -71,6 +75,7 @@ export default function ThumbnailSidebar({
 }
 
 type ThumbnailProps = {
+  width?: number;
   pdf: PdfDocument | null;
   aspect: number;
   pageNumber: number;
@@ -79,7 +84,7 @@ type ThumbnailProps = {
   usePaper: boolean;
 };
 
-function Thumbnail({ pdf, aspect: initialAspect, pageNumber, strokes, paper, usePaper }: ThumbnailProps) {
+export function Thumbnail({ pdf, aspect: initialAspect, pageNumber, strokes, paper, usePaper, width = THUMB_WIDTH }: ThumbnailProps) {
   const holderRef = useRef<HTMLDivElement>(null);
   const pageCanvasRef = useRef<HTMLCanvasElement>(null);
   const inkCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -99,7 +104,7 @@ function Thumbnail({ pdf, aspect: initialAspect, pageNumber, strokes, paper, use
       const page = await pdf.getPage(pageNumber);
       if (cancelled) return;
       const base = page.getViewport({ scale: 1 });
-      const scale = (THUMB_WIDTH * 2) / base.width;
+      const scale = (width * 2) / base.width;
       const viewport = page.getViewport({ scale });
       canvas.width = Math.ceil(viewport.width);
       canvas.height = Math.ceil(viewport.height);
@@ -132,13 +137,13 @@ function Thumbnail({ pdf, aspect: initialAspect, pageNumber, strokes, paper, use
   useEffect(() => {
     const canvas = inkCanvasRef.current;
     if (!canvas) return;
-    canvas.width = THUMB_WIDTH * 2;
-    canvas.height = Math.round(THUMB_WIDTH * 2 * aspect);
+    canvas.width = width * 2;
+    canvas.height = Math.round(width * 2 * aspect);
     redrawPage(canvas, strokes);
-  }, [aspect, strokes]);
+  }, [aspect, strokes, width]);
 
   return (
-    <div className="thumb-page" ref={holderRef} style={{ aspectRatio: `1 / ${aspect}`, ...(usePaper ? paperStyle(paper, THUMB_WIDTH) : {}) }}>
+    <div className="thumb-page" ref={holderRef} style={{ aspectRatio: `1 / ${aspect}`, ...(usePaper ? paperStyle(paper, width) : {}) }}>
       <canvas ref={pageCanvasRef} className="thumb-canvas" />
       <canvas ref={inkCanvasRef} className="thumb-canvas thumb-ink" />
     </div>

@@ -1,8 +1,8 @@
 /* 첫 화면: 흰 배경, 얇은 선, 파란 포인트 */
 .lp {
-  --blue: #1569d6;
-  --blue-dark: #0f55b0;
-  --blue-soft: #e8f1fc;
+  --blue: #f5b400;
+  --blue-dark: #d99a00;
+  --blue-soft: #fff4d1;
   --ink: #1d2433;
   --muted: #5b6577;
   --line: #e3e7ee;
@@ -17,12 +17,12 @@
   padding: 76px 20px 40px;
   text-align: center;
   background:
-    radial-gradient(ellipse 60% 55% at 50% 4%, #bcd6ff 0%, rgba(188, 214, 255, 0) 100%),
-    radial-gradient(ellipse 90% 70% at 85% 40%, #dccdff 0%, rgba(220, 205, 255, 0) 70%),
-    linear-gradient(180deg, #e3eeff 0%, #fff 85%);
+    radial-gradient(ellipse 60% 55% at 50% 4%, #ffe28a 0%, rgba(188, 214, 255, 0) 100%),
+    radial-gradient(ellipse 90% 70% at 85% 40%, #ffd0a1 0%, rgba(220, 205, 255, 0) 70%),
+    linear-gradient(180deg, #fff1c4 0%, #fff 85%);
 }
 .lp-eyebrow {
-  color: var(--blue);
+  color: #9a5b00;
   font-size: 0.95rem;
   font-weight: 700;
   letter-spacing: 0.02em;
@@ -83,7 +83,7 @@
 }
 .lp-kicker {
   margin-bottom: 10px;
-  color: var(--blue);
+  color: #9a5b00;
   font-size: 0.88rem;
   font-weight: 700;
   letter-spacing: 0.04em;
@@ -109,7 +109,7 @@
   height: 42px;
   border-radius: 12px;
   background: var(--blue-soft);
-  color: var(--blue);
+  color: #9a5b00;
 }
 .lp-ico.line {
   flex: none;
@@ -191,7 +191,7 @@
 .lp-step-n {
   display: block;
   margin-bottom: 8px;
-  color: var(--blue);
+  color: #9a5b00;
   font-size: 0.9rem;
   font-weight: 800;
 }
@@ -269,7 +269,7 @@
   transform: rotate(45deg) scale(0.85);
 }
 .lp-for {
-  color: var(--blue);
+  color: #9a5b00;
   font-size: 0.88rem;
   font-weight: 700;
 }
@@ -322,7 +322,7 @@
   align-items: center;
   gap: 14px;
   padding: 9px 16px;
-  background: #3463a6;
+  background: #a8660a;
   color: #fff;
 }
 .demo-tools {
@@ -339,7 +339,7 @@
 }
 .demo-tools .on {
   background: #fff;
-  color: #3463a6;
+  color: #a8660a;
 }
 .demo-title {
   margin: 0 auto;
@@ -373,7 +373,7 @@
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
 }
 .demo-side .on {
-  border-color: #3463a6;
+  border-color: #a8660a;
 }
 .demo-page {
   margin: 18px;
@@ -433,7 +433,7 @@
   color: #dc2626;
 }
 .demo-state .replay {
-  color: #1569d6;
+  color: #9a5b00;
 }
 .demo-speed {
   display: flex;
@@ -448,8 +448,8 @@
   font-size: 0.78rem;
 }
 .demo-speed .on {
-  border-color: #1569d6;
-  color: #1569d6;
+  border-color: #f5b400;
+  color: #9a5b00;
 }
 .demo-progress {
   height: 6px;
@@ -462,7 +462,7 @@
   width: 100%;
   height: 100%;
   border-radius: 3px;
-  background: #1569d6;
+  background: #f5b400;
   transform-origin: left;
   transform: scaleX(0);
 }
@@ -637,11 +637,11 @@
   transition: background 0.2s, color 0.2s, box-shadow 0.2s;
 }
 .sc-tab:hover:not(.on) {
-  color: var(--blue);
+  color: #9a5b00;
 }
 .sc-tab.on {
   background: #fff;
-  color: var(--blue);
+  color: #9a5b00;
   box-shadow: 0 2px 8px rgba(30, 60, 120, 0.15);
 }
 .sc-stage {
@@ -652,7 +652,7 @@
   margin-top: 30px;
   padding: 36px;
   border-radius: 24px;
-  background: linear-gradient(135deg, #eaf2ff 0%, #f1ecff 100%);
+  background: linear-gradient(135deg, #fff4d1 0%, #ffe9cf 100%);
   animation: sc-in 0.45s ease both;
 }
 @keyframes sc-in {
@@ -686,7 +686,7 @@
 }
 .sc-copy li svg {
   flex: none;
-  color: var(--blue);
+  color: #9a5b00;
 }
 .sc-window {
   overflow: hidden;
@@ -699,7 +699,7 @@
   align-items: center;
   gap: 12px;
   padding: 10px 14px;
-  background: #3464a8;
+  background: #a8660a;
   color: #fff;
   font-size: 0.82rem;
 }
@@ -758,7 +758,7 @@
   height: 12px;
   margin-bottom: 14px;
   border-radius: 3px;
-  background: #3464a8;
+  background: #a8660a;
   opacity: 0.85;
 }
 .sc-line {
@@ -825,7 +825,7 @@
   padding: 6px 8px;
   border-radius: 8px;
   background: var(--blue-soft);
-  color: var(--blue);
+  color: #9a5b00;
   font-weight: 700;
   text-align: center;
 }

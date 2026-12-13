@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Board, DocumentFormat, DocumentRecord, Point, Stroke, Tool } from '../types';
 import {
   type Bounds,
@@ -15,11 +15,12 @@ import {
   type ShapeKind,
 } from '../utils/drawing';
 import { documentFormat } from '../utils/document';
+import { pageAspect } from '../utils/paper';
 import { openPdf, pdfErrorMessage, type PdfDocument } from '../utils/pdf';
 import { saveBoard, saveDocument } from '../utils/storage';
 import { NotePages, OfficeDocumentSurface, PdfDocumentPages, type InkPointer } from './DocumentPages';
 import Icon from './Icon';
-import ThumbnailSidebar from './ThumbnailSidebar';
+import ThumbnailSidebar, { defaultThumbAspect, Thumbnail } from './ThumbnailSidebar';
 
 const COLORS = ['#111827', '#dc2626', '#2563eb', '#15803d', '#f59e0b', '#7c3aed'];
 const HIGHLIGHT_COLORS = ['#facc15', '#4ade80', '#f472b6', '#38bdf8', '#fb923c'];
@@ -122,6 +123,57 @@ function lastParagraph(strokes: Stroke[]): number {
   return strokes.reduce((value, stroke) => Math.max(value, stroke.paragraph), 0);
 }
 
+const COLOR_NAMES: Record<string, string> = {
+  '#111827': '검은',
+  '#dc2626': '빨간',
+  '#2563eb': '파란',
+  '#15803d': '초록',
+  '#f59e0b': '주황',
+  '#7c3aed': '보라',
+  '#facc15': '노란',
+  '#4ade80': '연두',
+  '#f472b6': '분홍',
+  '#38bdf8': '하늘색',
+  '#fb923c': '주황',
+};
+
+/** 3초 구간에 들어 있는 획을 보고 "빨간 펜", "노란 형광펜" 같은 이름을 자동으로 붙인다. */
+function autoGroupName(groupStrokes: Stroke[]): string {
+  if (groupStrokes.length === 0) return '이어 쓰는 중';
+  const tally = new Map<string, number>();
+  for (const stroke of groupStrokes) {
+    const key = `${stroke.tool}|${stroke.tool === 'eraser' ? '' : stroke.color}`;
+    tally.set(key, (tally.get(key) ?? 0) + 1);
+  }
+  const ranked = [...tally.entries()].sort((a, b) => b[1] - a[1]);
+  const names = ranked.map(([key]) => {
+    const [tool, color] = key.split('|');
+    if (tool === 'eraser') return '지우기';
+    const tint = COLOR_NAMES[color] ?? '';
+    return `${tint ? `${tint} ` : ''}${tool === 'highlighter' ? '형광펜' : '펜'}`;
+  });
+  const unique = [...new Set(names)];
+  return unique.length === 1 ? unique[0] : `${unique[0]} 외 ${unique.length - 1}`;
+}
+
+function layerOf(stroke: Stroke, layerCount: number): number {
+  const index = Math.floor((stroke.points[0]?.t ?? 0) / PLAYBACK_SEGMENT_MS);
+  return Math.max(0, Math.min(layerCount - 1, index));
+}
+
+/** 레이어 한 장의 작은 미리보기: 그 3초 동안 쓴 획만 그려서 보여 준다. */
+function LayerThumb({ strokes, aspect }: { strokes: Stroke[]; aspect: number }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const canvas = ref.current;
+    if (!canvas) return;
+    canvas.width = 120;
+    canvas.height = Math.round(120 * aspect);
+    redrawPage(canvas, strokes);
+  }, [strokes, aspect]);
+  return <canvas ref={ref} className="layer-thumb" style={{ aspectRatio: `1 / ${aspect}` }} aria-hidden="true" />;
+}
+
 function formatTime(milliseconds: number): string {
   const seconds = Math.max(0, Math.floor(milliseconds / 1000));
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
@@ -193,6 +245,9 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
   const lastActivityRef = useRef(new Map<number, number>());
   const persistedPageCountRef = useRef(document.pageCount);
   const writeQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const playEndRef = useRef<number | null>(null);
+  const [hiddenLayers, setHiddenLayers] = useState<number[]>([]);
+  const [layerView, setLayerView] = useState(false);
   speedRef.current = speed;
   boardRef.current = board;
 
@@ -283,6 +338,7 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
 
   useEffect(() => {
     historyPageRef.current = activePage;
+    setHiddenLayers([]);
     setUndoStack([]);
     setRedoStack([]);
     playheadRef.current = 0;
@@ -299,10 +355,18 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
     const animate = (time: number) => {
       if (lastFrame !== null) playheadRef.current += (time - lastFrame) * speedRef.current;
       lastFrame = time;
-      const head = Math.min(playheadRef.current, duration);
-      if (time - lastUpdate > 80 || head >= duration) {
+      const limit = Math.min(playEndRef.current ?? duration, duration);
+      const head = Math.min(playheadRef.current, limit);
+      if (time - lastUpdate > 80 || head >= limit) {
         setProgress(duration > 0 ? head / duration : 1);
         lastUpdate = time;
+      }
+      if (head >= limit && playEndRef.current !== null && limit < duration) {
+        playheadRef.current = limit;
+        playEndRef.current = null;
+        setIsPlaying(false);
+        setIsPaused(true);
+        return;
       }
       if (head >= duration) {
         playheadRef.current = duration;
@@ -386,6 +450,7 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
       playheadRef.current = 0;
       setProgress(0);
     }
+    setHiddenLayers([]);
     setActivePage(pageNumber);
     canvas.setPointerCapture(event.pointerId);
     const pageStrokes = boardRef.current.pages.find((page) => page.pageNumber === pageNumber)?.strokes ?? [];
@@ -586,6 +651,7 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
 
   function startPlayback() {
     if (!strokes.length) return;
+    playEndRef.current = null;
     if (!isPaused) playheadRef.current = 0;
     setProgress(duration > 0 ? playheadRef.current / duration : 0);
     setIsPaused(false);
@@ -593,13 +659,37 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
   }
 
   function stopPlayback() {
+    playEndRef.current = null;
     setIsPlaying(false);
     setIsPaused(false);
     playheadRef.current = 0;
     setProgress(0);
   }
 
+  function playGroup(index: number) {
+    const start = index * PLAYBACK_SEGMENT_MS;
+    playEndRef.current = Math.min(start + PLAYBACK_SEGMENT_MS, duration);
+    playheadRef.current = start;
+    setProgress(duration > 0 ? start / duration : 0);
+    setIsPaused(false);
+    setIsPlaying(true);
+  }
+
+  function renameGroup(index: number, current: string) {
+    const name = window.prompt('이 3초 구간의 이름을 입력하세요. (비우면 자동 이름으로 돌아가요)', current);
+    if (name === null) return;
+    const key = `${activePage}:${index}`;
+    setBoard((previous) => {
+      const names = { ...(previous.groupNames ?? {}) };
+      if (name.trim()) names[key] = name.trim();
+      else delete names[key];
+      return { ...previous, groupNames: names, updatedAt: new Date().toISOString() };
+    });
+    setHasUnsavedChanges(true);
+  }
+
   function seek(value: number) {
+    playEndRef.current = null;
     const next = Math.max(0, Math.min(1, value)) * duration;
     playheadRef.current = next;
     setProgress(duration > 0 ? next / duration : 0);
@@ -619,6 +709,23 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
     setDocumentError(messageFrom(reason));
   }, []);
   const isAnimating = isPlaying || isPaused;
+  const displayBoard = useMemo(() => {
+    if (hiddenLayers.length === 0) return board;
+    return {
+      ...board,
+      pages: board.pages.map((page) =>
+        page.pageNumber === activePage
+          ? {
+              ...page,
+              strokes: page.strokes.filter(
+                (stroke) => !hiddenLayers.includes(layerOf(stroke, Math.ceil(pageDuration(page.strokes) / PLAYBACK_SEGMENT_MS))),
+              ),
+            }
+          : page,
+      ),
+    };
+  }, [board, hiddenLayers, activePage]);
+  const layerAspect = pageAspect(document.orientation ?? 'portrait');
 
   const activeTool: ToolKey = handMode
     ? 'hand'
@@ -1334,12 +1441,13 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
 
         <div
           className="document-reading-stage"
+          hidden={layerView}
           ref={stageRef}
         >
           {format === 'note' ? (
             <NotePages
               pageCount={pageCount}
-              board={board}
+              board={displayBoard}
               activePage={activePage}
               playhead={playbackHead}
               isAnimating={isAnimating}
@@ -1357,7 +1465,7 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
               <PdfDocumentPages
                 document={pdf}
                 pageCount={pageCount}
-                board={board}
+                board={displayBoard}
                 activePage={activePage}
                 playhead={playbackHead}
                 isAnimating={isAnimating}
@@ -1379,7 +1487,7 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
               file={document.file}
               filename={document.name}
               format={format}
-              board={board}
+              board={displayBoard}
               activePage={activePage}
               playhead={playbackHead}
               isAnimating={isAnimating}
@@ -1395,6 +1503,56 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
           )}
         </div>
 
+        {layerView && (
+          <div className="layer-stack" aria-label="3초 단위 레이어 화면">
+            {segmentCount === 0 && <p className="layer-empty">필기하면 3초마다 한 장씩 레이어 화면이 쌓여요.</p>}
+            {Array.from({ length: segmentCount }, (_, index) => {
+              const start = index * PLAYBACK_SEGMENT_MS;
+              const end = Math.min(start + PLAYBACK_SEGMENT_MS, duration);
+              const inGroup = strokes.filter((stroke) => layerOf(stroke, segmentCount) === index);
+              if (inGroup.length === 0) return null;
+              const name = board.groupNames?.[`${activePage}:${index}`] ?? autoGroupName(inGroup);
+              return (
+                <section key={start} className="layer-frame">
+                  <header>
+                    <span className="lf-no">{index + 1}</span>
+                    <div>
+                      <strong>레이어 {index + 1}</strong>
+                      <small>
+                        {formatTime(start)} – {formatTime(Math.ceil(end / 1000) * 1000)} · {name} · 획 {inGroup.length}
+                      </small>
+                    </div>
+                    <button className="lf-btn" onClick={() => renameGroup(index, name)} title="이름 바꾸기" aria-label={`레이어 ${index + 1} 이름 바꾸기`}>
+                      <Icon name="pen" size={15} />
+                    </button>
+                    <button
+                      className="lf-btn play"
+                      onClick={() => {
+                        setLayerView(false);
+                        playGroup(index);
+                      }}
+                      title="이 레이어만 재생"
+                      aria-label={`레이어 ${index + 1}만 재생`}
+                    >
+                      <Icon name="play" size={15} />
+                    </button>
+                  </header>
+                  <div className="lf-page">
+                    <Thumbnail
+                      pdf={pdf}
+                      aspect={defaultThumbAspect(format, document.orientation)}
+                      pageNumber={activePage}
+                      strokes={inGroup}
+                      paper={format === 'note' ? document.paper : undefined}
+                      usePaper={format === 'note'}
+                      width={460}
+                    />
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+        )}
         {showPlayback && (
           <aside className="playback-panel" aria-label="필기 과정 재생">
             <h3>필기 과정</h3>
@@ -1421,32 +1579,80 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
                 </button>
               ))}
             </div>
-            <p className="timeline-label">3초 단위로 이동</p>
-            <div className="timeline-segments" aria-label="3초 단위 재생 위치">
-              {Array.from({ length: segmentCount }, (_, index) => {
+            <button className="layer-view-btn" onClick={() => setLayerView((value) => !value)} aria-pressed={layerView}>
+              {layerView ? '← 문서 화면으로 돌아가기' : '레이어 화면으로 보기'}
+            </button>
+            <p className="timeline-label">레이어 (3초마다 한 장)</p>
+            <ol className="timeline-groups layers" aria-label="3초 단위 레이어">
+              {Array.from({ length: segmentCount }, (_, i) => segmentCount - 1 - i).map((index) => {
                 const start = index * PLAYBACK_SEGMENT_MS;
                 const end = Math.min(start + PLAYBACK_SEGMENT_MS, duration);
                 const currentSegment = Math.min(
                   segmentCount - 1,
                   Math.floor(playbackHead / PLAYBACK_SEGMENT_MS),
                 );
+                const inGroup = strokes.filter((stroke) => layerOf(stroke, segmentCount) === index);
+                const customName = board.groupNames?.[`${activePage}:${index}`];
+                const name = customName ?? autoGroupName(inGroup);
+                const hidden = hiddenLayers.includes(index);
+                const disabled = duration === 0 || isDrawing;
                 return (
-                  <button
+                  <li
                     key={start}
-                    className={`timeline-segment${index < currentSegment ? ' completed' : ''}${index === currentSegment ? ' current' : ''}`}
-                    onClick={() => seek(start / duration)}
-                    disabled={duration === 0 || isDrawing}
-                    aria-label={`${formatPreciseTime(start)}부터 ${formatPreciseTime(end)}까지`}
-                    aria-current={index === currentSegment ? 'time' : undefined}
-                    title={`${formatPreciseTime(start)} – ${formatPreciseTime(end)}`}
+                    className={`timeline-group layer${index === currentSegment ? ' current' : ''}${hidden ? ' hidden-layer' : ''}`}
                   >
-                    {formatTime(start)}
-                  </button>
+                    <button
+                      className="tg-icon eye"
+                      onClick={() =>
+                        setHiddenLayers((previous) =>
+                          previous.includes(index) ? previous.filter((item) => item !== index) : [...previous, index],
+                        )
+                      }
+                      disabled={isDrawing}
+                      aria-pressed={!hidden}
+                      aria-label={`레이어 ${index + 1} ${hidden ? '보이기' : '숨기기'}`}
+                      title={hidden ? '보이기' : '숨기기'}
+                    >
+                      {hidden ? '◌' : '◉'}
+                    </button>
+                    <button
+                      className="tg-main"
+                      onClick={() => seek(start / duration)}
+                      disabled={disabled}
+                      aria-label={`레이어 ${index + 1} ${name}, ${formatPreciseTime(start)}부터 ${formatPreciseTime(end)}까지, 획 ${inGroup.length}개`}
+                      aria-current={index === currentSegment ? 'time' : undefined}
+                    >
+                      <LayerThumb strokes={inGroup} aspect={layerAspect} />
+                      <span className="tg-text">
+                        <b>레이어 {index + 1}</b>
+                        <small>
+                          {name} · {formatTime(start)}–{formatTime(Math.ceil(end / 1000) * 1000)} · 획 {inGroup.length}
+                        </small>
+                      </span>
+                    </button>
+                    <button
+                      className="tg-icon"
+                      onClick={() => renameGroup(index, name)}
+                      disabled={disabled}
+                      aria-label={`레이어 ${index + 1} 이름 바꾸기`}
+                      title="이름 바꾸기"
+                    >
+                      <Icon name="pen" size={14} />
+                    </button>
+                    <button
+                      className="tg-icon play"
+                      onClick={() => playGroup(index)}
+                      disabled={disabled}
+                      aria-label={`레이어 ${index + 1}만 재생`}
+                      title="이 레이어만 재생"
+                    >
+                      <Icon name="play" size={14} />
+                    </button>
+                  </li>
                 );
               })}
-              {segmentCount === 0 && <span className="muted">필기하면 타임라인이 생겨요.</span>}
-            </div>
-            <label className="playback-progress">
+              {segmentCount === 0 && <li className="muted">필기하면 3초마다 레이어가 한 장씩 쌓여요.</li>}
+            </ol>            <label className="playback-progress">
               <span className="visually-hidden">재생 위치 이동</span>
               <input
                 type="range"
