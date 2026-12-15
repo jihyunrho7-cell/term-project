@@ -129,8 +129,9 @@ function setPlanLocal(userId: string, plan: Plan): User | null {
  * 그러면 어느 브라우저·기기에서든 같은 계정으로 로그인되고, 비밀번호 재설정 메일도 서버가 보내 준다.
  * 값이 없으면 위의 이 기기 저장 방식으로 동작한다. */
 
-const SB_URL = ((import.meta.env.VITE_SUPABASE_URL as string | undefined) ?? '').replace(/\/+$/, '');
-const SB_KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined) ?? '';
+// 공개용(publishable) 키라서 코드에 있어도 안전하다. 환경 변수가 있으면 그것을 우선 쓴다.
+const SB_URL = ((import.meta.env.VITE_SUPABASE_URL as string | undefined) || 'https://gvjwuffqsewhoofsvinr.supabase.co').replace(/\/+$/, '');
+const SB_KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined) || 'sb_publishable_AfoJENbzpOYZ_S1PjK5FAQ_vG8mpMhH';
 export const serverAuth = Boolean(SB_URL && SB_KEY);
 
 const SB_SESSION_KEY = 't-note-sb-session';
