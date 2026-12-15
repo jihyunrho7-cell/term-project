@@ -12,6 +12,14 @@ const TABS: {
   points: string[];
 }[] = [
   {
+    key: 'pdf',
+    label: 'PDF 주석',
+    icon: 'highlighter',
+    title: 'PDF에 한 번 쓰고, 반마다 재생',
+    text: '수업 교안 PDF에 형광펜을 긋고 손글씨로 설명을 적어요. 다른 반에서는 쓴 순서 그대로 재생만 하면 되고, 설명이 더 필요하면 그 위에 이어서 필기하면 돼요.',
+    points: ['한 번 쓴 판서를 여러 반에서 그대로 재생', '반마다 필요한 설명만 추가로 필기', '펜·형광펜·지우개, 도형은 Shift로 정확하게'],
+  },
+  {
     key: 'note',
     label: '노트북',
     icon: 'notebook',
@@ -27,14 +35,6 @@ const TABS: {
     text: 'Word, PowerPoint, 한글 문서를 불러와 그 위에 바로 쓰세요. 원본 문서는 그대로 두고 필기만 따로 저장돼요.',
     points: ['doc·docx·ppt·pptx·hwp·hwpx', '확대·축소와 쪽 미리보기', '필기 순서를 그대로 재생'],
   },
-  {
-    key: 'pdf',
-    label: 'PDF 주석',
-    icon: 'highlighter',
-    title: 'PDF에 주석 달기',
-    text: '교재와 기출 PDF에 형광펜을 긋고, 손글씨로 풀이를 적어요. 어디를 어떤 순서로 짚었는지도 다시 볼 수 있어요.',
-    points: ['펜·형광펜·지우개(픽셀/대상)', '선택해서 이동·크기 조절', '도형은 Shift로 정확하게'],
-  },
 ];
 
 function Mock({ tab }: { tab: TabKey }) {
@@ -49,7 +49,7 @@ function Mock({ tab }: { tab: TabKey }) {
         <b>
           {tab === 'note' && '수학 오답 노트'}
           {tab === 'doc' && '3단원 수업자료.pptx'}
-          {tab === 'pdf' && '2026 기출문제.pdf'}
+          {tab === 'pdf' && '8주차 교안.pdf'}
         </b>
         <span className="sc-badge">{tab === 'note' ? '노트' : tab === 'doc' ? 'PPT' : 'PDF'}</span>
       </div>
@@ -106,13 +106,13 @@ function Mock({ tab }: { tab: TabKey }) {
 }
 
 export default function Showcase() {
-  const [tab, setTab] = useState<TabKey>('note');
+  const [tab, setTab] = useState<TabKey>('pdf');
   const current = TABS.find((item) => item.key === tab) ?? TABS[0];
 
   return (
     <section className="lp-section lp-showcase" id="showcase" aria-labelledby="showcase-title">
       <p className="lp-kicker">사용해 보기</p>
-      <h2 id="showcase-title">노트북도, 문서도, PDF도</h2>
+      <h2 id="showcase-title">PDF 주석이 중심, 문서와 노트북도</h2>
       <p className="lp-sub">쓰고 싶은 곳을 골라 보세요. 어디에 써도 쓴 과정은 그대로 남아요.</p>
       <div className="sc-tabs" role="tablist" aria-label="사용 방식">
         {TABS.map((item) => (

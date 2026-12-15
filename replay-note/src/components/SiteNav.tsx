@@ -15,15 +15,15 @@ const MENUS: Menu[] = [
       {
         title: '도구',
         items: [
-          { icon: 'notebook', label: '노트북', desc: '빈 노트에 바로 쓰고 폴더로 정리해요', target: '#showcase' },
+          { icon: 'highlighter', label: 'PDF 주석', desc: '교안 PDF에 한 번 쓰고 반마다 재생해요', target: '#showcase' },
           { icon: 'import', label: '문서 필기', desc: 'Word·PPT·한글 문서 위에 쓰세요', target: '#showcase' },
+          { icon: 'notebook', label: '노트북', desc: '빈 노트에 바로 쓰고 폴더로 정리해요', target: '#showcase' },
           { icon: 'market', label: '마켓', desc: '템플릿을 올리고 사고팔아요 (출시 예정)', target: 'market' },
         ],
       },
       {
         title: '주요 기능',
         items: [
-          { icon: 'highlighter', label: 'PDF 주석', desc: '형광펜과 손글씨로 주석을 달아요', target: '#showcase' },
           { icon: 'play', label: '과정 재생', desc: '쓴 순서와 속도 그대로 다시 봐요', target: '#features' },
           { icon: 'sidebar', label: '쪽 미리보기·확대', desc: '모든 쪽을 한눈에, 50~300% 배율', target: '#features' },
           { icon: 'rect', label: '도형·Shift 보정', desc: '정사각형, 정원, 45° 직선', target: '#features' },
@@ -41,15 +41,14 @@ const MENUS: Menu[] = [
         title: '교육',
         items: [
           { label: '교사·강사', target: '#who' },
-          { label: '학생·수험생', target: '#who' },
+          { label: '여러 반을 맡은 분', target: '#who' },
         ],
       },
       {
         title: '사용 사례',
         items: [
-          { label: '수업 판서 반복 활용', target: '#showcase' },
-          { label: '풀이 과정 복습', target: '#showcase' },
-          { label: '오답 노트 정리', target: '#showcase' },
+          { label: '반마다 같은 판서 재생', target: '#showcase' },
+          { label: '반별로 추가 설명 필기', target: '#showcase' },
         ],
       },
     ],

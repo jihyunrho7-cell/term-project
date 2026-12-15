@@ -43,12 +43,12 @@ const AUDIENCES: { icon: IconName; title: string; text: string }[] = [
   {
     icon: 'pen',
     title: '교사·강사',
-    text: '수업 자료에 필기하고 설명 과정을 반복해서 쓰는 분께 가장 잘 맞아요. 한 번 쓴 풀이를 쓴 순서 그대로 다시 보여 주세요.',
+    text: '교안 PDF에 필기하고 같은 설명을 반복하는 분께 가장 잘 맞아요. 한 번 쓴 판서를 쓴 순서 그대로 다시 보여 주세요.',
   },
   {
     icon: 'highlighter',
-    title: '학생·수험생',
-    text: '강의 자료와 풀이 과정을 복습하려는 분께 좋아요. 정답만이 아니라 풀이의 흐름을 다시 따라가 보세요.',
+    title: '여러 반을 맡은 분',
+    text: '같은 내용을 반마다 다시 쓰고 설명하느라 힘드셨다면, 한 번만 쓰고 다른 반에서는 재생하세요. 반마다 더 필요한 설명만 덧붙여 쓰면 돼요.',
   },
 ];
 
@@ -86,14 +86,14 @@ const FEATURES: { icon: IconName; title: string; text: string }[] = [
 ];
 
 const STEPS = [
-  { n: '1', title: '열기', text: '노트북을 만들거나 수업 자료를 불러와요.' },
+  { n: '1', title: '열기', text: '수업 교안 PDF를 불러와요. 노트북을 새로 만들어도 돼요.' },
   { n: '2', title: '쓰기', text: '평소처럼 쓰면 순서와 속도가 저절로 기록돼요.' },
-  { n: '3', title: '다시 보기', text: '재생 버튼으로 쓴 과정을 그대로 되짚어요.' },
+  { n: '3', title: '반마다 재생', text: '다른 반에서는 재생만 하고, 필요한 설명은 이어서 더 필기해요.' },
 ];
 
 const COMING = ['텍스트 상자', '이미지 삽입', '올가미 선택', '판 파일 내보내기', '필기 입힌 PDF 저장'];
 
-export default function Landing({ onStart, onLibrary }: Props) {
+export default function Landing({ onStart }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
   useScrollReveal(rootRef);
   return (
@@ -108,7 +108,7 @@ export default function Landing({ onStart, onLibrary }: Props) {
         <p className="lp-lead">
           문서 위에 필기하면 쓴 순서와 속도가 그대로 남아요.
           <br />
-          수업 판서를 한 번만 쓰고, 몇 번이든 다시 보여 주세요.
+          수업 판서를 한 번만 쓰고, 반마다 다시 재생하세요.
         </p>
         <div className="lp-cta">
           <button className="lp-btn primary" onClick={onStart}>
@@ -179,7 +179,7 @@ export default function Landing({ onStart, onLibrary }: Props) {
       <section className="lp-section" id="pricing" aria-labelledby="pricing-title">
         <p className="lp-kicker">요금</p>
         <h2 id="pricing-title">2개월 무료로 시작하세요</h2>
-        <p className="lp-sub">처음 2개월은 모든 기능을 무료로 써 보세요. 이후에는 아래 두 요금제 중 맞는 것을 고르면 돼요. 요금은 정식 출시 때 적용할 예정입니다.</p>
+        <p className="lp-sub">처음 2개월은 모든 기능을 무료로 써 보세요. 이후에는 Pro 요금제로 계속 쓸 수 있어요. 요금은 정식 출시 때 적용할 예정입니다.</p>
         <div className="lp-plans">
           <article className="lp-plan">
             <h3>무료 체험</h3>
@@ -191,25 +191,10 @@ export default function Landing({ onStart, onLibrary }: Props) {
               <li>Pro의 모든 기능을 2개월간 그대로</li>
               <li>노트북·문서 개수 제한 없음</li>
               <li>무료 가입 후 바로 시작 (주 5쪽)</li>
-              <li>2개월 뒤 학생 또는 Pro 요금제 선택</li>
+              <li>2개월 뒤 Pro 요금제로 계속 사용</li>
             </ul>
             <button className="lp-btn" onClick={onStart}>
               무료로 시작
-            </button>
-          </article>
-          <article className="lp-plan">
-            <h3>학생</h3>
-            <p className="lp-price">
-              월 1,900원<span> / 학생 인증 시</span>
-            </p>
-            <p className="lp-for">재학 중인 학생</p>
-            <ul>
-              <li>Pro의 모든 기능</li>
-              <li>재학 확인 후 적용 (예정)</li>
-              <li>복습·오답 정리용으로 부담 없이</li>
-            </ul>
-            <button className="lp-btn" onClick={onLibrary}>
-              보관함 열기
             </button>
           </article>
           <article className="lp-plan featured">
@@ -218,9 +203,10 @@ export default function Landing({ onStart, onLibrary }: Props) {
             <p className="lp-price">
               월 3,900원<span> / 연 결제 시 월 2,900원</span>
             </p>
-            <p className="lp-for">선생님·학원 강사 등 학생 외 모든 분</p>
+            <p className="lp-for">선생님·학원 강사 등 수업 자료를 반복해 쓰는 분</p>
             <ul>
-              <li>노트북·문서 무제한</li>
+              <li>PDF·노트북·문서 무제한</li>
+              <li>한 번 쓴 필기를 여러 반에서 재생</li>
               <li>판 파일 내보내기, 필기 입힌 PDF (예정)</li>
               <li>텍스트 상자·이미지·올가미 (출시 순서대로)</li>
               <li>백업과 기기 간 동기화 (예정)</li>
@@ -234,7 +220,7 @@ export default function Landing({ onStart, onLibrary }: Props) {
       </section>
 
       <section className="lp-bottom" aria-labelledby="cta-title">
-        <h2 id="cta-title">지금 수업 자료 하나로 써 보세요</h2>
+        <h2 id="cta-title">지금 교안 PDF 하나로 써 보세요</h2>
         <p>가입도 설치도 필요 없어요. 브라우저에서 바로 열려요.</p>
         <div className="lp-cta">
           <button className="lp-btn primary" onClick={onStart}>
