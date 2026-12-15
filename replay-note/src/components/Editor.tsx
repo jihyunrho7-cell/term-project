@@ -17,7 +17,8 @@ import {
 import { documentFormat } from '../utils/document';
 import { pageAspect } from '../utils/paper';
 import { openPdf, pdfErrorMessage, type PdfDocument } from '../utils/pdf';
-import { saveBoard, saveDocument } from '../utils/storage';
+import { loadBoards, saveBoard, saveDocument } from '../utils/storage';
+import PrintSheet from './PrintSheet';
 import { NotePages, OfficeDocumentSurface, PdfDocumentPages, type InkPointer } from './DocumentPages';
 import Icon from './Icon';
 import ThumbnailSidebar, { defaultThumbAspect, Thumbnail } from './ThumbnailSidebar';
@@ -118,6 +119,9 @@ type ActiveStroke = {
 };
 
 function messageFrom(error: unknown): string {
+  if (error instanceof DOMException && error.name === 'QuotaExceededError') {
+    return '저장 공간이 부족해 저장하지 못했어요. 필요 없는 문서·판을 삭제한 뒤 다시 저장해 주세요. 지금까지의 필기는 화면에 그대로 남아 있어요.';
+  }
   return error instanceof Error ? error.message : '작업을 완료하지 못했습니다.';
 }
 
@@ -262,6 +266,8 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
   const selectDragRef = useRef<SelectDrag | null>(null);
   const handModeRef = useRef(false);
   handModeRef.current = handMode;
+  const [printOpen, setPrintOpen] = useState(false);
+  const [otherBoards, setOtherBoards] = useState<Board[]>([]);
   const [laser, setLaser] = useState(false);
   const laserRef = useRef(false);
   laserRef.current = laser;
@@ -370,6 +376,31 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
     const interval = window.setInterval(() => autoSaveRef.current(), AUTO_SAVE_MS);
     return () => window.clearInterval(interval);
   }, []);
+
+  // 저장하지 않고 탭을 닫거나 새로고침하려 하면 브라우저가 한 번 더 물어본다.
+  useEffect(() => {
+    if (!hasUnsavedChanges) return undefined;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [hasUnsavedChanges]);
+
+  // 같은 문서의 다른 판 목록(기록 가져오기용)
+  useEffect(() => {
+    if (!showPlayback) return;
+    let cancelled = false;
+    void loadBoards(document.id)
+      .then((list) => {
+        if (!cancelled) setOtherBoards(list.filter((item) => item.id !== board.id));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [showPlayback, document.id, board.id]);
 
   useEffect(() => {
     if (!isDrawing) return;
@@ -549,8 +580,13 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
       placeLaser(canvas, event, true);
       return;
     }
-    if (event.pointerType === 'touch' || isPlaying) return;
-    if (isPaused) {
+    if (event.pointerType === 'touch') return;
+    if (isPlaying) {
+      // 재생 중 펜·마우스를 대면 재생을 멈추고 바로 이어서 필기한다(끼어들기).
+      if (handModeRef.current) return;
+      stopPlayback();
+      setNotice('재생을 멈추고 필기를 이어 갑니다.');
+    } else if (isPaused) {
       setIsPaused(false);
       playheadRef.current = 0;
       setProgress(0);
@@ -791,6 +827,39 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
     setProgress(duration > 0 ? start / duration : 0);
     setIsPaused(false);
     setIsPlaying(true);
+  }
+
+  /** 같은 문서의 다른 판에서 현재 쪽의 필기 기록을 가져와 이 쪽 기록 뒤에 이어 붙인다(실행 취소 가능). */
+  function importOtherBoard(boardId: string) {
+    const source = otherBoards.find((item) => item.id === boardId);
+    if (!source) return;
+    const incoming = source.pages.find((page) => page.pageNumber === activePage)?.strokes ?? [];
+    if (incoming.length === 0) {
+      setNotice(`"${source.title}"의 ${activePage}쪽에는 가져올 필기가 없어요.`);
+      return;
+    }
+    const original = pageStrokesOf(activePage);
+    const offset = original.length > 0 ? pageDuration(original) + 500 : 0;
+    const base = incoming[0].points[0]?.t ?? 0;
+    const groupMap = new Map<string, string>();
+    const added = incoming.map((stroke) => {
+      let objectGroup = stroke.objectGroup;
+      if (objectGroup) {
+        if (!groupMap.has(objectGroup)) groupMap.set(objectGroup, crypto.randomUUID());
+        objectGroup = groupMap.get(objectGroup);
+      }
+      return {
+        ...stroke,
+        id: crypto.randomUUID(),
+        objectGroup,
+        layerRank: undefined,
+        groupId: undefined,
+        points: stroke.points.map((point) => ({ ...point, t: point.t - base + offset })),
+      };
+    });
+    pushHistory(activePage, original);
+    updateStrokes(activePage, [...original, ...added]);
+    setNotice(`"${source.title}"의 ${activePage}쪽 필기 ${added.length}획을 가져왔어요. 재생하면 이어서 보여 줘요.`);
   }
 
   function renameGroup(index: number, current: string) {
@@ -1597,6 +1666,9 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
             </button>
           )}
           <span className="gn-sep" />
+          <button className="gn-btn" onClick={() => setPrintOpen(true)} aria-label="PDF로 내보내기" title="필기 입힌 PDF로 내보내기">
+            <Icon name="export" />
+          </button>
           <button className="gn-btn" onClick={toggleFullscreen} aria-label="전체 화면" title="전체 화면">
             <Icon name="fullscreen" />
           </button>
@@ -1704,6 +1776,19 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
       {notice && !recoveryNeeded && <p className="msg gn-msg" role="status">{notice}</p>}
       {error && <p className="msg error gn-msg" role="alert">{error}</p>}
       {documentError && <p className="msg error gn-msg" role="alert">문서를 표시하지 못했습니다: {documentError}</p>}
+
+      {printOpen && (
+        <PrintSheet
+          pdf={pdf}
+          format={format}
+          pageCount={pageCount}
+          board={board}
+          documentName={document.name}
+          paper={document.paper}
+          orientation={document.orientation}
+          onClose={() => setPrintOpen(false)}
+        />
+      )}
 
       <div className="editor-body">
         {showSidebar && (
@@ -1873,6 +1958,23 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
                 </button>
               ))}
             </div>
+            {otherBoards.length > 0 && (
+              <select
+                className="import-board"
+                aria-label="다른 판 기록 가져오기"
+                value=""
+                onChange={(event) => {
+                  if (event.target.value) importOtherBoard(event.target.value);
+                }}
+              >
+                <option value="">다른 판 기록 가져오기…</option>
+                {otherBoards.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.title}
+                  </option>
+                ))}
+              </select>
+            )}
             <button className="layer-view-btn" onClick={() => setLayerView((value) => !value)} aria-pressed={layerView}>
               {layerView ? '← 문서 화면으로 돌아가기' : '레이어 화면으로 보기'}
             </button>

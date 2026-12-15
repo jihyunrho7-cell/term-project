@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Board, DocumentRecord, Folder, Orientation, PaperKind } from '../types';
 import { fingerprint, openPdf, pdfErrorMessage } from '../utils/pdf';
+import { boardToFile, downloadBlob, parseBoardFile } from '../utils/boardFile';
 import { documentFormat, documentFormatLabel } from '../utils/document';
 import { pageAspect, PAPERS, paperStyle } from '../utils/paper';
 import {
@@ -59,6 +60,7 @@ export default function Library({ onOpen, onHome, initialSection, user, onLogin,
   const [menuOpen, setMenuOpen] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const boardInputRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
   async function refresh() {
@@ -180,6 +182,62 @@ export default function Library({ onOpen, onHome, initialSection, user, onLogin,
       await createBoard(document);
     } catch (reason) {
       setError(pdfErrorMessage(reason) ?? messageFrom(reason));
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  function exportBoard(board: Board, document: DocumentRecord | undefined) {
+    if (!document) {
+      setError('원본 문서를 찾을 수 없어 내보낼 수 없습니다.');
+      return;
+    }
+    downloadBlob(boardToFile(board, document), `${board.title.replace(/[\\/:*?"<>|]/g, '_')}.tnote`);
+  }
+
+  async function importBoardFile(file: File) {
+    setWorking(true);
+    setError('');
+    try {
+      const data = await parseBoardFile(file);
+      let document = (await loadDocuments()).find((item) => item.fingerprint === data.document.fingerprint);
+      if (!document) {
+        if (data.document.format !== 'note') {
+          throw new Error(`원본 문서 "${data.document.name}"을(를) 먼저 불러온 뒤 판 파일을 열어 주세요. (문서 지문이 일치해야 해요)`);
+        }
+        const now = new Date().toISOString();
+        document = {
+          id: crypto.randomUUID(),
+          name: data.document.name,
+          size: 0,
+          pageCount: data.document.pageCount,
+          format: 'note',
+          fingerprint: data.document.fingerprint,
+          file: new Blob([]),
+          paper: data.document.paper,
+          orientation: data.document.orientation,
+          cover: data.document.cover,
+          createdAt: now,
+          updatedAt: now,
+        };
+        await saveDocument(document);
+      }
+      const now = new Date().toISOString();
+      const board: Board = {
+        ...data.board,
+        id: crypto.randomUUID(),
+        documentId: document.id,
+        title: `${data.board.title} (가져옴)`,
+        createdAt: now,
+        updatedAt: now,
+        savedAt: now,
+        folderId: currentFolder,
+      };
+      await saveBoard(board);
+      await refresh();
+      setSection('docs');
+    } catch (reason) {
+      setError(messageFrom(reason));
     } finally {
       setWorking(false);
     }
@@ -346,6 +404,18 @@ export default function Library({ onOpen, onHome, initialSection, user, onLogin,
                 if (file) void importDocument(file);
               }}
             />
+            <input
+              ref={boardInputRef}
+              className="visually-hidden"
+              type="file"
+              accept=".tnote,application/json"
+              aria-label="판 파일 선택"
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = '';
+                if (file) void importBoardFile(file);
+              }}
+            />
             <button
               className="lib-new-btn"
               onClick={() => setMenuOpen((value) => !value)}
@@ -387,6 +457,16 @@ export default function Library({ onOpen, onHome, initialSection, user, onLogin,
                 >
                   <Icon name="import" size={18} />
                   불러오기 (PDF·Word·PPT·한글)
+                </button>
+                <button
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    boardInputRef.current?.click();
+                  }}
+                >
+                  <Icon name="import" size={18} />
+                  판 파일 열기 (.tnote)
                 </button>
               </div>
             )}
@@ -499,6 +579,14 @@ export default function Library({ onOpen, onHome, initialSection, user, onLogin,
                         ))}
                       </select>
                     )}
+                    <button
+                      className="lib-del lib-export"
+                      onClick={() => exportBoard(board, document)}
+                      aria-label={`${board.title} 판 파일로 내보내기`}
+                      title="판 파일(.tnote)로 내보내기"
+                    >
+                      <Icon name="export" size={18} />
+                    </button>
                     <button
                       className="lib-del"
                       onClick={() => void handleDelete(board)}

@@ -82,9 +82,11 @@ type ThumbnailProps = {
   strokes: Stroke[];
   paper?: PaperKind;
   usePaper: boolean;
+  /** true면 화면에 보이기 전에도 바로 그린다(인쇄용). */
+  eager?: boolean;
 };
 
-export function Thumbnail({ pdf, aspect: initialAspect, pageNumber, strokes, paper, usePaper, width = THUMB_WIDTH }: ThumbnailProps) {
+export function Thumbnail({ pdf, aspect: initialAspect, pageNumber, strokes, paper, usePaper, width = THUMB_WIDTH, eager = false }: ThumbnailProps) {
   const holderRef = useRef<HTMLDivElement>(null);
   const pageCanvasRef = useRef<HTMLCanvasElement>(null);
   const inkCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -115,6 +117,13 @@ export function Thumbnail({ pdf, aspect: initialAspect, pageNumber, strokes, pap
       await task.promise;
     };
 
+    if (eager) {
+      void render().catch(() => undefined);
+      return () => {
+        cancelled = true;
+        task?.cancel();
+      };
+    }
     const observer = new IntersectionObserver(
       ([entry]) => {
         if (entry?.isIntersecting) {
@@ -132,7 +141,7 @@ export function Thumbnail({ pdf, aspect: initialAspect, pageNumber, strokes, pap
       observer.disconnect();
       task?.cancel();
     };
-  }, [pdf, pageNumber]);
+  }, [pdf, pageNumber, eager]);
 
   useEffect(() => {
     const canvas = inkCanvasRef.current;

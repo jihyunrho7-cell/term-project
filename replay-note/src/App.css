@@ -3206,3 +3206,43 @@ button.active {
 .plan-now{margin-top:auto;font-weight:800;color:#9a5b00}
 @media (max-width:520px){.plan-cards{grid-template-columns:1fr}}
 .plan-dialog{padding:22px;box-sizing:border-box}.plan-dialog>.lib-ghost{width:100%;margin-top:10px}
+
+/* 필기 입힌 PDF 내보내기(인쇄) */
+.print-host{position:fixed;inset:0;z-index:2000;background:#d9d9d9;overflow:auto}
+.print-bar{position:sticky;top:0;z-index:1;display:flex;gap:10px;align-items:center;padding:12px 16px;background:#fff;border-bottom:1px solid #ddd}
+.print-bar>div{flex:1;display:flex;flex-direction:column;gap:2px;font-size:13px;color:#555}
+.print-bar strong{font-size:15px;color:#222}
+.print-go{background:#f5b400;color:#2b2000;border:0;border-radius:10px;padding:10px 16px;font-weight:800;cursor:pointer}
+.print-close{background:#fff;border:1px solid #ccc;border-radius:10px;padding:10px 14px;cursor:pointer}
+.print-pages{display:flex;flex-direction:column;align-items:center;gap:16px;padding:16px}
+.print-page{width:min(92vw,800px);background:#fff;box-shadow:0 2px 10px rgba(0,0,0,.2)}
+.print-page .thumb-page{width:100%}
+@media print{
+  body>#root{display:none!important}
+  .print-host{position:static;background:#fff;overflow:visible}
+  .print-bar{display:none}
+  .print-pages{display:block;padding:0}
+  .print-page{width:100%;box-shadow:none;break-after:page;page-break-after:always}
+  .print-page .thumb-page,.print-page canvas{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}
+.import-board{width:100%;margin:6px 0;padding:8px;border:1px solid #d99a00;border-radius:10px;background:#fffaf0;color:#7a4a00;font-weight:700;font-size:13px}
+
+/* 휴대폰 보관함·대화상자 */
+@media (max-width:600px){
+  .lib-side{flex-wrap:wrap;gap:8px;padding:10px 12px}
+  .lib-brand{font-size:1.2rem;padding:0}
+  .lib-side nav{flex:1 1 100%;order:3;overflow-x:auto;gap:4px}
+  .lib-nav{width:auto;white-space:nowrap;padding:8px 10px;font-size:.9rem;gap:6px}
+  .lib-account{margin-left:auto;display:flex;align-items:center;gap:6px;padding:0}
+  .lib-account strong{display:none}
+  .lib-main{padding:12px 12px 32px}
+  .dialog{max-width:calc(100vw - 24px);max-height:92vh;box-sizing:border-box}
+  .dialog-left{padding:16px}
+  .dialog-right{padding:12px 16px 16px}
+}
+@media (max-width:600px){
+  .gn-bar{flex-wrap:wrap;height:auto}
+  .gn-group{flex-wrap:wrap;gap:4px}
+  .gn-right{margin-left:0;width:100%}
+  .gn-title{max-width:46vw}
+}

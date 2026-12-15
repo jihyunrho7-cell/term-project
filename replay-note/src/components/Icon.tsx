@@ -23,6 +23,7 @@ export type IconName =
   | 'plus'
   | 'notebook'
   | 'import'
+  | 'export'
   | 'trash'
   | 'folder'
   | 'check'
@@ -139,6 +140,13 @@ const PATHS: Record<IconName, ReactNode> = {
       <rect x="5" y="3" width="14" height="18" rx="2" />
       <path d="M9 3v18" />
       <path d="M12.5 8h3.5" />
+    </>
+  ),
+  export: (
+    <>
+      <path d="M12 15V3" />
+      <path d="m7 8 5-5 5 5" />
+      <path d="M5 21h14" />
     </>
   ),
   import: (

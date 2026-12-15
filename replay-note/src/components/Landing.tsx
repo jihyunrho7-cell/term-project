@@ -118,7 +118,7 @@ export default function Landing({ onStart, onLibrary }: Props) {
             기능 살펴보기
           </button>
         </div>
-        <p className="lp-note">가입 없이 바로 시작 · 문서는 내 기기에만 저장돼요</p>
+        <p className="lp-note">무료 회원가입 후 바로 시작 · 문서는 내 기기에만 저장돼요</p>
         <DemoScreen />
       </section>
 
@@ -190,7 +190,7 @@ export default function Landing({ onStart, onLibrary }: Props) {
             <ul>
               <li>Pro의 모든 기능을 2개월간 그대로</li>
               <li>노트북·문서 개수 제한 없음</li>
-              <li>가입 없이 바로 시작</li>
+              <li>무료 가입 후 바로 시작 (주 5쪽)</li>
               <li>2개월 뒤 학생 또는 Pro 요금제 선택</li>
             </ul>
             <button className="lp-btn" onClick={onStart}>
