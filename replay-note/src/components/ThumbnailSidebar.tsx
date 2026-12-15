@@ -84,9 +84,39 @@ type ThumbnailProps = {
   usePaper: boolean;
   /** true면 화면에 보이기 전에도 바로 그린다(인쇄용). */
   eager?: boolean;
+  /** 캔버스 해상도 배율(기본 2). 작은 창은 낮춰서 그리기 비용을 줄인다. */
+  density?: number;
 };
 
-export function Thumbnail({ pdf, aspect: initialAspect, pageNumber, strokes, paper, usePaper, width = THUMB_WIDTH, eager = false }: ThumbnailProps) {
+const pageBitmapCache = new WeakMap<object, Map<string, Promise<HTMLCanvasElement>>>();
+
+function cachedPageBitmap(pdf: PdfDocument, pageNumber: number, width: number, density: number): Promise<HTMLCanvasElement> {
+  let perDoc = pageBitmapCache.get(pdf);
+  if (!perDoc) {
+    perDoc = new Map();
+    pageBitmapCache.set(pdf, perDoc);
+  }
+  const key = `${pageNumber}:${width}:${density}`;
+  let found = perDoc.get(key);
+  if (!found) {
+    found = (async () => {
+      const page = await pdf.getPage(pageNumber);
+      const base = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale: (width * density) / base.width });
+      const offscreen = window.document.createElement('canvas');
+      offscreen.width = Math.ceil(viewport.width);
+      offscreen.height = Math.ceil(viewport.height);
+      const context = offscreen.getContext('2d');
+      if (!context) throw new Error('canvas');
+      await page.render({ canvasContext: context, viewport }).promise;
+      return offscreen;
+    })();
+    perDoc.set(key, found);
+    found.catch(() => perDoc?.delete(key));
+  }
+  return found;
+}
+export function Thumbnail({ pdf, aspect: initialAspect, pageNumber, strokes, paper, usePaper, width = THUMB_WIDTH, eager = false, density = 2 }: ThumbnailProps) {
   const holderRef = useRef<HTMLDivElement>(null);
   const pageCanvasRef = useRef<HTMLCanvasElement>(null);
   const inkCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -97,31 +127,23 @@ export function Thumbnail({ pdf, aspect: initialAspect, pageNumber, strokes, pap
     const canvas = pageCanvasRef.current;
     if (!pdf || !holder || !canvas) return undefined;
     let cancelled = false;
-    let task: { cancel: () => void; promise: Promise<void> } | null = null;
     let started = false;
 
     const render = async () => {
       if (started) return;
       started = true;
-      const page = await pdf.getPage(pageNumber);
+      // 같은 쪽의 배경은 한 번만 그려 두고 여러 창이 복사해서 쓴다(레이어 창이 많아도 PDF를 다시 그리지 않는다).
+      const source = await cachedPageBitmap(pdf, pageNumber, width, density);
       if (cancelled) return;
-      const base = page.getViewport({ scale: 1 });
-      const scale = (width * 2) / base.width;
-      const viewport = page.getViewport({ scale });
-      canvas.width = Math.ceil(viewport.width);
-      canvas.height = Math.ceil(viewport.height);
-      setAspect(base.height / base.width);
-      const context = canvas.getContext('2d');
-      if (!context) return;
-      task = page.render({ canvasContext: context, viewport });
-      await task.promise;
+      canvas.width = source.width;
+      canvas.height = source.height;
+      setAspect(source.height / source.width);
+      canvas.getContext('2d')?.drawImage(source, 0, 0);
     };
-
     if (eager) {
       void render().catch(() => undefined);
       return () => {
         cancelled = true;
-        task?.cancel();
       };
     }
     const observer = new IntersectionObserver(
@@ -139,17 +161,19 @@ export function Thumbnail({ pdf, aspect: initialAspect, pageNumber, strokes, pap
     return () => {
       cancelled = true;
       observer.disconnect();
-      task?.cancel();
     };
-  }, [pdf, pageNumber, eager]);
+  }, [pdf, pageNumber, eager, width, density]);
 
   useEffect(() => {
     const canvas = inkCanvasRef.current;
     if (!canvas) return;
-    canvas.width = width * 2;
-    canvas.height = Math.round(width * 2 * aspect);
+    // 크기가 같을 때 width/height를 다시 쓰면 캔버스가 초기화되고 느려지므로 바뀔 때만 쓴다.
+    const w = Math.round(width * density);
+    const h = Math.round(width * density * aspect);
+    if (canvas.width !== w) canvas.width = w;
+    if (canvas.height !== h) canvas.height = h;
     redrawPage(canvas, strokes);
-  }, [aspect, strokes, width]);
+  }, [aspect, strokes, width, density]);
 
   return (
     <div className="thumb-page" ref={holderRef} style={{ aspectRatio: `1 / ${aspect}`, ...(usePaper ? paperStyle(paper, width) : {}) }}>

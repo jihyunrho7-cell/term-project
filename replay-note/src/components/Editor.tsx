@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Board, DocumentFormat, DocumentRecord, Orientation, PaperKind, Point, Stroke, Tool } from '../types';
 import {
   type Bounds,
@@ -218,7 +218,20 @@ function buildLayers(pageStrokes: Stroke[], layerCount: number, groups: { id: st
 }
 
 /** 레이어 한 장의 창: 그 3초 동안 쓴 획과 문서 배경을, 쓴 부분만 오려서 보여 준다. */
-function LayerWindow({
+const LayerWindow = memo(LayerWindowView, (a, b) => a.pdf === b.pdf && a.format === b.format && a.paper === b.paper && a.orientation === b.orientation && a.pageNumber === b.pageNumber && strokeSignature(a.strokes) === strokeSignature(b.strokes));
+
+/** 레이어 창을 다시 그릴지 판단하는 가벼운 지문(획이 바뀌지 않았으면 같은 값). */
+function strokeSignature(list: Stroke[]): string {
+  let out = '';
+  for (const stroke of list) {
+    const first = stroke.points[0];
+    const last = stroke.points[stroke.points.length - 1];
+    out += `${stroke.id}:${stroke.color}:${stroke.width}:${stroke.points.length}:${first?.x},${first?.y},${last?.x},${last?.y},${last?.t};`;
+  }
+  return out;
+}
+
+function LayerWindowView({
   strokes,
   pdf,
   format,
@@ -249,6 +262,7 @@ function LayerWindow({
             paper={format === 'note' ? paper : undefined}
             usePaper={format === 'note'}
             width={220}
+            density={1.3}
           />
         </div>
       </div>
@@ -290,6 +304,8 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
   const [pdf, setPdf] = useState<PdfDocument | null>(null);
   const [pageCount, setPageCount] = useState(Math.max(1, document.pageCount));
   const [activePage, setActivePage] = useState(1);
+  const activePageRef = useRef(1);
+  activePageRef.current = activePage;
   const [tool, setTool] = useState<Tool>('pen');
   const [color, setColor] = useState(COLORS[0]);
   const [width, setWidth] = useState(60);
@@ -309,6 +325,7 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
   const [printOpen, setPrintOpen] = useState(false);
   // 지금 필기 중인 포인터. 손바닥 등 다른 포인터의 이동·뗌이 획을 망가뜨리지 않게 거른다.
   const activePointerRef = useRef<number | null>(null);
+  const rectCacheRef = useRef<{ canvas: HTMLCanvasElement; rect: DOMRect } | null>(null);
   const [guideOpen, setGuideOpen] = useState(() => {
     try {
       return !localStorage.getItem(GUIDE_KEY);
@@ -588,7 +605,9 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
   }
 
   function toPoint(canvas: HTMLCanvasElement, event: InkPointer, time: number): Point {
-    const rect = canvas.getBoundingClientRect();
+    // 획을 쓰는 동안 캔버스 위치는 그대로이므로, 점마다 getBoundingClientRect(강제 레이아웃)를 부르지 않고 한 번 잰 값을 쓴다.
+    const cached = rectCacheRef.current;
+    const rect = cached && cached.canvas === canvas ? cached.rect : canvas.getBoundingClientRect();
     return {
       x: Math.round(((event.clientX - rect.left) / rect.width) * PAGE_UNITS),
       y: Math.round(((event.clientY - rect.top) / rect.height) * PAGE_UNITS),
@@ -643,7 +662,10 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
       return;
     }
     if (event.pointerType === 'touch' && !fingerRef.current) return;
+    // 이전 획의 pointerup이 유실됐다면(손바닥 등) 새 획을 시작하기 전에 그 획을 먼저 확정한다.
+    if (drawingRef.current || objectEraseRef.current || selectDragRef.current) handlePointerUp();
     activePointerRef.current = event.pointerId;
+    rectCacheRef.current = { canvas, rect: canvas.getBoundingClientRect() };
     lastCanvasRef.current = canvas;
     if (isPlaying) {
       // 재생 중에도 재생을 멈추지 않고 그 위에 바로 필기할 수 있다(재생 위치부터 기록된다).
@@ -653,8 +675,8 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
       playheadRef.current = 0;
       setProgress(0);
     }
-    setHiddenLayers([]);
-    setHiddenGroups([]);
+    setHiddenLayers((previous) => (previous.length ? [] : previous));
+    setHiddenGroups((previous) => (previous.length ? [] : previous));
     setActivePage(pageNumber);
     capturePointer(canvas, event.pointerId);
     const pageStrokes = boardRef.current.pages.find((page) => page.pageNumber === pageNumber)?.strokes ?? [];
@@ -820,6 +842,7 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
   function handlePointerUp(event?: InkPointer) {
     if (event && activePointerRef.current !== null && event.pointerId !== activePointerRef.current) return;
     activePointerRef.current = null;
+    rectCacheRef.current = null;
     if (laserDownRef.current) {
       endLaser();
       return;
@@ -1102,7 +1125,7 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
       : visible;
     return { ...board, pages: board.pages.map((item) => (item.pageNumber === activePage ? { ...item, strokes: ordered } : item)) };
   }, [board, hiddenLayers, hiddenGroups, activePage]);
-  const layerList = buildLayers(strokes, segmentCount, layerGroups);
+  const layerList = useMemo(() => buildLayers(strokes, segmentCount, layerGroups), [strokes, segmentCount, layerGroups]);
 
   const activeTool: ToolKey = laser
     ? 'laser'
@@ -1604,11 +1627,43 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
       if (touch && event.pointerId === touch.id) touch = null;
       fingers.delete(event.pointerId);
     };
+    // 진단 모드(?debug=1): 펜 이벤트가 몇 개 들어오고 얼마나 늦게 처리되는지 화면에 보여 준다.
+    let removeDebug = () => undefined;
+    if (window.location.search.includes('debug')) {
+      const box = window.document.createElement('pre');
+      box.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:5000;margin:0;padding:8px 10px;background:rgba(0,0,0,.8);color:#7CFC00;font:12px/1.4 monospace;border-radius:8px;pointer-events:none;white-space:pre';
+      window.document.body.append(box);
+      const stat = { down: 0, up: 0, cancel: 0, move: 0, lagMax: 0, lagLast: 0, types: new Set<string>(), strokes: 0 };
+      const show = () => {
+        box.textContent = `down ${stat.down} up ${stat.up} cancel ${stat.cancel} move ${stat.move}\nlag 마지막 ${Math.round(stat.lagLast)}ms 최대 ${Math.round(stat.lagMax)}ms\n종류 ${[...stat.types].join(',')}\n저장된 획(이 쪽) ${stat.strokes}`;
+      };
+      const tap = (name: 'down' | 'up' | 'cancel' | 'move') => (event: PointerEvent) => {
+        stat[name] += 1;
+        stat.types.add(event.pointerType);
+        stat.lagLast = performance.now() - event.timeStamp;
+        if (name !== 'move') stat.lagMax = Math.max(stat.lagMax, stat.lagLast);
+        stat.strokes = boardRef.current.pages.find((page) => page.pageNumber === activePageRef.current)?.strokes.length ?? 0;
+        show();
+      };
+      const handlers: [string, (event: PointerEvent) => void][] = [
+        ['pointerdown', tap('down')],
+        ['pointerup', tap('up')],
+        ['pointercancel', tap('cancel')],
+        ['pointermove', tap('move')],
+      ];
+      for (const [type, handler] of handlers) stage.addEventListener(type, handler as EventListener, true);
+      show();
+      removeDebug = () => {
+        for (const [type, handler] of handlers) stage.removeEventListener(type, handler as EventListener, true);
+        box.remove();
+      };
+    }
     stage.addEventListener('pointerdown', down, true);
     stage.addEventListener('pointermove', move, true);
     stage.addEventListener('pointerup', up, true);
     stage.addEventListener('pointercancel', up, true);
     return () => {
+      removeDebug();
       stage.removeEventListener('pointerdown', down, true);
       stage.removeEventListener('pointermove', move, true);
       stage.removeEventListener('pointerup', up, true);
