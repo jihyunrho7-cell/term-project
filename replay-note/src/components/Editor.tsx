@@ -25,8 +25,8 @@ import ThumbnailSidebar, { defaultThumbAspect, Thumbnail } from './ThumbnailSide
 
 const COLORS = ['#111827', '#dc2626', '#2563eb', '#15803d', '#f59e0b', '#7c3aed'];
 const HIGHLIGHT_COLORS = ['#facc15', '#4ade80', '#f472b6', '#38bdf8', '#fb923c'];
-const MIN_WIDTH = 10;
-const MAX_WIDTH = 120;
+const MIN_WIDTH = 6;
+const MAX_WIDTH = 200;
 const SPEEDS = [0.5, 1, 2];
 const PLAYBACK_SEGMENT_MS = 3000;
 /** 획 사이에 쉰 시간을 기록에 반영하는 상한(레이어가 실제 필기 시간대로 나뉘게). */
@@ -308,7 +308,9 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
   activePageRef.current = activePage;
   const [tool, setTool] = useState<Tool>('pen');
   const [color, setColor] = useState(COLORS[0]);
-  const [width, setWidth] = useState(60);
+  const [width, setWidth] = useState(36);
+  // 쪽 폭 1단위가 화면에서 몇 px인지(굵기 미리보기를 실제 선 굵기와 같게 그리기 위함)
+  const [unitPx, setUnitPx] = useState(0.1);
   const penColorRef = useRef(COLORS[0]);
   const highlightColorRef = useRef(HIGHLIGHT_COLORS[0]);
   const [handMode, setHandMode] = useState(false);
@@ -449,6 +451,23 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
     const interval = window.setInterval(() => autoSaveRef.current(), AUTO_SAVE_MS);
     return () => window.clearInterval(interval);
   }, []);
+
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return undefined;
+    const measure = () => {
+      const canvas = stage.querySelector('.ink-canvas, .note-page') as HTMLElement | null;
+      if (canvas && canvas.clientWidth > 0) setUnitPx(canvas.clientWidth / PAGE_UNITS);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(stage);
+    const timer = window.setInterval(measure, 1500);
+    return () => {
+      observer.disconnect();
+      window.clearInterval(timer);
+    };
+  }, [zoom, pageCount]);
 
   // 편집 중에는 페이지 전체의 글자·이미지 선택과 길게 누르기 메뉴를 막는다(태블릿 펜 필기용).
   useEffect(() => {
@@ -744,7 +763,7 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
     const unitY = rect.height / PAGE_UNITS;
     const remaining = session.remaining.filter((stroke) => {
       if (stroke.tool === 'eraser') return true;
-      const visual = stroke.width * unitX * (stroke.tool === 'highlighter' ? HIGHLIGHTER_SCALE : 0.5);
+      const visual = stroke.width * unitX * (stroke.tool === 'highlighter' ? HIGHLIGHTER_SCALE : 1);
       const reach = 8 + Math.max(1, visual / 2);
       const pts = stroke.points;
       for (let index = 0; index < pts.length; index += 1) {
@@ -1376,7 +1395,7 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
         let best: { id: string; distance: number } | null = null;
         for (const stroke of candidates) {
           const distance = distanceToStroke(stroke, px, py, unitX, unitY);
-          const reach = 10 + (stroke.width * unitX * (stroke.tool === 'highlighter' ? HIGHLIGHTER_SCALE : 0.5)) / 2;
+          const reach = 10 + (stroke.width * unitX * (stroke.tool === 'highlighter' ? HIGHLIGHTER_SCALE : 1)) / 2;
           if (distance <= reach && (!best || distance < best.distance)) best = { id: stroke.id, distance };
         }
         ids = best ? [best.id] : [];
@@ -1971,8 +1990,8 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
           <span
             className="width-preview"
             style={{
-              width: Math.max(4, (width / 5) * (tool === 'highlighter' ? HIGHLIGHTER_SCALE : 1)),
-              height: Math.max(4, (width / 5) * (tool === 'highlighter' ? HIGHLIGHTER_SCALE : 1)),
+              width: Math.max(2, width * unitPx * (tool === 'highlighter' ? HIGHLIGHTER_SCALE : 1)),
+              height: Math.max(2, width * unitPx * (tool === 'highlighter' ? HIGHLIGHTER_SCALE : 1)),
               background: tool === 'eraser' ? '#cbd5e1' : color,
               opacity: tool === 'highlighter' ? 0.4 : 1,
             }}

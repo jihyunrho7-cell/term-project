@@ -52,7 +52,7 @@ function drawStroke(
     ctx.arc(
       (points[0].x / PAGE_UNITS) * canvas.width,
       (points[0].y / PAGE_UNITS) * canvas.height,
-      (baseWidth * Math.max(0.35, points[0].pressure || 0.5)) / 2,
+      (baseWidth * Math.max(0.35, points[0].pressure || 0.5) * 2) / 2,
       0,
       Math.PI * 2,
     );
@@ -68,7 +68,8 @@ function drawStroke(
   for (let index = 1; index < count; index += 1) {
     const previous = points[index - 1];
     const point = points[index];
-    ctx.lineWidth = baseWidth * Math.max(0.35, point.pressure || 0.5);
+    // 압력 0.5(마우스·손가락 기본값)일 때 슬라이더 굵기와 같은 굵기가 되도록 2배로 그린다.
+    ctx.lineWidth = baseWidth * Math.max(0.35, point.pressure || 0.5) * 2;
     ctx.beginPath();
     const startX = index === 1 ? px(previous) : (px(previous) + px(points[index - 2])) / 2;
     const startY = index === 1 ? py(previous) : (py(previous) + py(points[index - 2])) / 2;
@@ -107,7 +108,7 @@ export function drawLiveSegment(
   const px = (point: Point) => (point.x / PAGE_UNITS) * canvas.width;
   const py = (point: Point) => (point.y / PAGE_UNITS) * canvas.height;
   ctx.save();
-  strokeStyle(ctx, stroke, stroke.width * scale * Math.max(0.35, to.pressure || 0.5));
+  strokeStyle(ctx, stroke, stroke.width * scale * Math.max(0.35, to.pressure || 0.5) * 2);
   ctx.beginPath();
   if (n >= 3 && pts[n - 1] === to) {
     // 직전 두 점의 중점에서 새 점 쪽 중점까지 곡선으로 잇는다(최종 그림과 같은 모양).
@@ -129,7 +130,7 @@ export function strokeBounds(strokes: Stroke[]): Bounds | null {
   let bounds: Bounds | null = null;
   for (const stroke of strokes) {
     if (stroke.tool === 'eraser') continue;
-    const pad = (stroke.width * (stroke.tool === 'highlighter' ? HIGHLIGHTER_SCALE : 0.5)) / 2;
+    const pad = (stroke.width * (stroke.tool === 'highlighter' ? HIGHLIGHTER_SCALE : 1)) / 2;
     for (const point of stroke.points) {
       if (!bounds) {
         bounds = { minX: point.x - pad, minY: point.y - pad, maxX: point.x + pad, maxY: point.y + pad };

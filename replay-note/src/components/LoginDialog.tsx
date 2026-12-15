@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { logIn, signUp, type User } from '../utils/auth';
+import { hasAccounts, lastEmail, logIn, signUp, type User } from '../utils/auth';
 import Logo from './Logo';
 
 type Props = {
@@ -10,9 +10,9 @@ type Props = {
 };
 
 export default function LoginDialog({ onClose, onDone, initialMode = 'login', reason }: Props) {
-  const [mode, setMode] = useState<'login' | 'signup'>(initialMode);
+  const [mode, setMode] = useState<'login' | 'signup'>(initialMode === 'signup' && hasAccounts() ? 'login' : initialMode);
   const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(() => lastEmail());
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);

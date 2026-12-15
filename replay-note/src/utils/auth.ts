@@ -76,6 +76,7 @@ export async function signUp(email: string, password: string, name: string): Pro
   };
   writeAccounts([...accounts, account]);
   localStorage.setItem(SESSION_KEY, account.id);
+  localStorage.setItem('t-note-last-email', cleanEmail);
   return publicUser(account);
 }
 
@@ -86,7 +87,21 @@ export async function logIn(email: string, password: string): Promise<User> {
     throw new Error('이메일 또는 비밀번호가 올바르지 않아요.');
   }
   localStorage.setItem(SESSION_KEY, account.id);
+  localStorage.setItem('t-note-last-email', cleanEmail);
   return publicUser(account);
+}
+
+export function hasAccounts(): boolean {
+  return readAccounts().length > 0;
+}
+
+/** 마지막으로 쓴 이메일(로그인 칸 자동 채우기). */
+export function lastEmail(): string {
+  try {
+    return localStorage.getItem('t-note-last-email') ?? '';
+  } catch {
+    return '';
+  }
 }
 
 export function currentUser(): User | null {
