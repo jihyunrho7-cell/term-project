@@ -442,21 +442,21 @@ export default function Library({ onOpen, onHome, initialSection, user, onLogin,
                   role="menuitem"
                   onClick={() => {
                     setMenuOpen(false);
-                    setDialogOpen(true);
+                    fileInputRef.current?.click();
                   }}
                 >
-                  <Icon name="notebook" size={18} />
-                  노트북
+                  <Icon name="import" size={18} />
+                  PDF·문서 불러오기 (추천)
                 </button>
                 <button
                   role="menuitem"
                   onClick={() => {
                     setMenuOpen(false);
-                    fileInputRef.current?.click();
+                    setDialogOpen(true);
                   }}
                 >
-                  <Icon name="import" size={18} />
-                  불러오기 (PDF·Word·PPT·한글)
+                  <Icon name="notebook" size={18} />
+                  노트북
                 </button>
                 <button
                   role="menuitem"
@@ -481,14 +481,14 @@ export default function Library({ onOpen, onHome, initialSection, user, onLogin,
           <div className="lib-empty">
             <div className="lib-empty-cover" aria-hidden="true" />
             <h3>{activeFolder ? '이 폴더는 비어 있어요' : '첫 노트를 만들어 보세요'}</h3>
-            <p>빈 노트북에 바로 쓰거나, PDF·Word·PowerPoint·한글 문서를 불러와 그 위에 필기할 수 있어요.</p>
+            <p>수업 자료 PDF를 불러와 그 위에 필기해 보세요. Word·PowerPoint·한글 문서도 되고, 빈 노트북에 바로 써도 돼요.</p>
             <div className="lib-empty-actions">
-              <button className="lib-new-btn" onClick={() => setDialogOpen(true)}>
-                <Icon name="notebook" size={18} />
-                노트북 만들기
+              <button className="lib-new-btn" onClick={() => fileInputRef.current?.click()}>
+                <Icon name="import" size={18} />
+                PDF 불러와서 필기하기
               </button>
-              <button className="lib-ghost" onClick={() => fileInputRef.current?.click()}>
-                문서 불러오기
+              <button className="lib-ghost" onClick={() => setDialogOpen(true)}>
+                빈 노트북 만들기
               </button>
             </div>
           </div>
