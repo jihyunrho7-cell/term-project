@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Board, DocumentFormat, DocumentRecord, Point, Stroke, Tool } from '../types';
+import type { Board, DocumentFormat, DocumentRecord, Orientation, PaperKind, Point, Stroke, Tool } from '../types';
 import {
   type Bounds,
   constrainShape,
@@ -15,7 +15,6 @@ import {
   type ShapeKind,
 } from '../utils/drawing';
 import { documentFormat } from '../utils/document';
-import { pageAspect } from '../utils/paper';
 import { openPdf, pdfErrorMessage, type PdfDocument } from '../utils/pdf';
 import { loadBoards, saveBoard, saveDocument } from '../utils/storage';
 import PrintSheet from './PrintSheet';
@@ -195,42 +194,51 @@ function buildLayers(pageStrokes: Stroke[], layerCount: number, groups: { id: st
     .sort((a, b) => a.rank - b.rank || a.index - b.index);
 }
 
-/** 레이어 한 장의 작은 미리보기: 그 3초 동안 쓴 획만 그려서 보여 준다. */
-function LayerThumb({ strokes, aspect }: { strokes: Stroke[]; aspect: number }) {
-  const ref = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
-    const canvas = ref.current;
-    if (!canvas) return;
-    const bounds = strokeBounds(strokes);
-    const outWidth = 112;
-    if (!bounds) {
-      canvas.width = outWidth;
-      canvas.height = Math.round(outWidth * aspect * 0.3);
-      return;
-    }
-    // 큰 캔버스에 그린 뒤, 획이 있는 부분만 오려서 작은 미리보기에 확대해 보여 준다.
-    const big = window.document.createElement('canvas');
-    big.width = 640;
-    big.height = Math.round(640 * aspect);
-    redrawPage(big, strokes);
-    const pad = 500;
-    const x0 = Math.max(0, bounds.minX - pad);
-    const x1 = Math.min(PAGE_UNITS, bounds.maxX + pad);
-    const y0 = Math.max(0, bounds.minY - pad);
-    const y1 = Math.min(PAGE_UNITS, bounds.maxY + pad);
-    const sx = (x0 / PAGE_UNITS) * big.width;
-    const sy = (y0 / PAGE_UNITS) * big.height;
-    const sw = Math.max(1, ((x1 - x0) / PAGE_UNITS) * big.width);
-    const sh = Math.max(1, ((y1 - y0) / PAGE_UNITS) * big.height);
-    canvas.width = outWidth;
-    canvas.height = Math.max(24, Math.min(outWidth, Math.round((outWidth * sh) / sw)));
-    const context = canvas.getContext('2d');
-    if (!context) return;
-    context.clearRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(big, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
-  }, [strokes, aspect]);
-  return <canvas ref={ref} className="layer-thumb" aria-hidden="true" />;
+/** 레이어 한 장의 창: 그 3초 동안 쓴 획과 문서 배경을, 쓴 부분만 오려서 보여 준다. */
+function LayerWindow({
+  strokes,
+  pdf,
+  format,
+  paper,
+  orientation,
+  pageNumber,
+}: {
+  strokes: Stroke[];
+  pdf: PdfDocument | null;
+  format: DocumentFormat;
+  paper?: PaperKind;
+  orientation?: Orientation;
+  pageNumber: number;
+}) {
+  const pageRatio = defaultThumbAspect(format, orientation);
+  const written = strokeBounds(strokes);
+  const frac = written ? Math.min(1, Math.max(0.16, (written.maxY - written.minY) / PAGE_UNITS + 0.1)) : 1;
+  const top = written ? Math.min(1 - frac, Math.max(0, written.minY / PAGE_UNITS - 0.05)) : 0;
+  return (
+    <div className="lf-page">
+      <div className="lf-crop" style={{ aspectRatio: `1 / ${pageRatio * frac}` }}>
+        <div className="lf-inner" style={{ top: `${-(top / frac) * 100}%` }}>
+          <Thumbnail
+            pdf={pdf}
+            aspect={pageRatio}
+            pageNumber={pageNumber}
+            strokes={strokes}
+            paper={format === 'note' ? paper : undefined}
+            usePaper={format === 'note'}
+            width={220}
+          />
+        </div>
+      </div>
+    </div>
+  );
 }
+
+/** 한 포인터 이벤트에 묶여 온 중간 위치들. 지원하지 않는 브라우저는 이벤트 하나만 돌려준다. */
+function coalescedOf(event: InkPointer): InkPointer[] {
+  const list = (event as unknown as PointerEvent).getCoalescedEvents?.();
+  return list && list.length > 0 ? list : [event];
+}
+
 function formatTime(milliseconds: number): string {
   const seconds = Math.max(0, Math.floor(milliseconds / 1000));
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
@@ -268,6 +276,14 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
   handModeRef.current = handMode;
   const [printOpen, setPrintOpen] = useState(false);
   const [otherBoards, setOtherBoards] = useState<Board[]>([]);
+  // 펜이 없는 기기(폰 등)에서는 손가락으로 필기할 수 있어야 한다.
+  const [fingerDraw, setFingerDraw] = useState(
+    () => window.innerWidth < 700 && window.matchMedia('(pointer: coarse)').matches,
+  );
+  const fingerRef = useRef(fingerDraw);
+  fingerRef.current = fingerDraw;
+  const lastCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const cancelStrokeRef = useRef<() => void>(() => undefined);
   const [laser, setLaser] = useState(false);
   const laserRef = useRef(false);
   laserRef.current = laser;
@@ -312,7 +328,6 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
   const writeQueueRef = useRef<Promise<void>>(Promise.resolve());
   const playEndRef = useRef<number | null>(null);
   const [hiddenLayers, setHiddenLayers] = useState<number[]>([]);
-  const [layerView, setLayerView] = useState(false);
   const [hiddenGroups, setHiddenGroups] = useState<string[]>([]);
   const [collapsedGroups, setCollapsedGroups] = useState<string[]>([]);
   speedRef.current = speed;
@@ -375,6 +390,12 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
   useEffect(() => {
     const interval = window.setInterval(() => autoSaveRef.current(), AUTO_SAVE_MS);
     return () => window.clearInterval(interval);
+  }, []);
+
+  // 편집 중에는 페이지 전체의 글자·이미지 선택과 길게 누르기 메뉴를 막는다(태블릿 펜 필기용).
+  useEffect(() => {
+    window.document.body.classList.add('in-editor');
+    return () => window.document.body.classList.remove('in-editor');
   }, []);
 
   // 저장하지 않고 탭을 닫거나 새로고침하려 하면 브라우저가 한 번 더 물어본다.
@@ -531,7 +552,7 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
       x: Math.round(((event.clientX - rect.left) / rect.width) * PAGE_UNITS),
       y: Math.round(((event.clientY - rect.top) / rect.height) * PAGE_UNITS),
       t: time,
-      pressure: event.pointerType === 'mouse' ? 0.5 : Math.max(0.1, event.pressure),
+      pressure: event.pointerType === 'mouse' || event.pointerType === 'touch' ? 0.5 : Math.max(0.1, event.pressure),
     };
   }
 
@@ -580,7 +601,8 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
       placeLaser(canvas, event, true);
       return;
     }
-    if (event.pointerType === 'touch') return;
+    if (event.pointerType === 'touch' && !fingerRef.current) return;
+    lastCanvasRef.current = canvas;
     if (isPlaying) {
       // 재생 중 펜·마우스를 대면 재생을 멈추고 바로 이어서 필기한다(끼어들기).
       if (handModeRef.current) return;
@@ -674,7 +696,7 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
 
   function handlePointerMove(canvas: HTMLCanvasElement, event: InkPointer) {
     if (laserRef.current) {
-      if (laserDownRef.current) placeLaser(canvas, event, false);
+      if (laserDownRef.current) for (const part of coalescedOf(event)) placeLaser(canvas, part, false);
       return;
     }
     if (selectDragRef.current) {
@@ -703,15 +725,35 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
       redrawPage(canvas, [...pageStrokes, active.stroke]);
       return;
     }
-    const point = toPoint(canvas, event, pageDuration(pageStrokes) + performance.now() - active.startedAt);
-    const previous = active.stroke.points[active.stroke.points.length - 1];
-    active.stroke.points.push(point);
-    if (active.stroke.tool === 'highlighter') {
-      redrawPage(canvas, [...pageStrokes, active.stroke]);
-    } else {
-      drawLiveSegment(canvas, active.stroke, previous, point);
+    // 펜·터치는 한 번의 이벤트에 묶여 오는 중간 점들(coalesced)까지 모두 써서 선이 끊기지 않게 한다.
+    const nowMs = performance.now();
+    for (const part of coalescedOf(event)) {
+      const point = toPoint(
+        canvas,
+        part,
+        pageDuration(pageStrokes) + nowMs + ((part as PointerEvent).timeStamp - (event as PointerEvent).timeStamp || 0) - active.startedAt,
+      );
+      const previous = active.stroke.points[active.stroke.points.length - 1];
+      if (previous && previous.x === point.x && previous.y === point.y) continue;
+      active.stroke.points.push(point);
+      if (active.stroke.tool !== 'highlighter') drawLiveSegment(canvas, active.stroke, previous, point);
     }
+    if (active.stroke.tool === 'highlighter') redrawPage(canvas, [...pageStrokes, active.stroke]);
   }
+
+  /** 두 번째 손가락이 닿으면 진행 중인 획·지우기를 없던 일로 하고 화면을 다시 그린다. */
+  function cancelStroke() {
+    const canvas = lastCanvasRef.current;
+    const active = drawingRef.current;
+    const erase = objectEraseRef.current;
+    if (!active && !erase) return;
+    const pageNumber = (active ?? erase)!.pageNumber;
+    drawingRef.current = null;
+    objectEraseRef.current = null;
+    setIsDrawing(false);
+    if (canvas) redrawPage(canvas, boardRef.current.pages.find((page) => page.pageNumber === pageNumber)?.strokes ?? []);
+  }
+  cancelStrokeRef.current = cancelStroke;
 
   function handlePointerUp() {
     if (laserDownRef.current) {
@@ -992,7 +1034,6 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
       : visible;
     return { ...board, pages: board.pages.map((item) => (item.pageNumber === activePage ? { ...item, strokes: ordered } : item)) };
   }, [board, hiddenLayers, hiddenGroups, activePage]);
-  const layerAspect = pageAspect(document.orientation ?? 'portrait');
   const layerList = buildLayers(strokes, segmentCount, layerGroups);
 
   const activeTool: ToolKey = laser
@@ -1448,10 +1489,25 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
     if (!stage) return undefined;
     let penDown = false;
     let touch: { id: number; x: number; y: number } | null = null;
+    // 손가락 필기 모드: 한 손가락은 필기, 두 손가락은 화면 이동(진행 중인 획은 취소)
+    const fingers = new Map<number, { x: number; y: number }>();
     const down = (event: PointerEvent) => {
       if (event.pointerType === 'pen') {
         penDown = true;
         touch = null;
+        if (fingerRef.current) setFingerDraw(false); // 펜이 있는 기기는 손바닥 오인식을 막기 위해 자동으로 끈다
+        return;
+      }
+      if (event.pointerType === 'touch' && fingerRef.current) {
+        if (penDown) {
+          event.stopPropagation();
+          return;
+        }
+        fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+        if (fingers.size >= 2) {
+          cancelStrokeRef.current();
+          event.stopPropagation();
+        }
         return;
       }
       if (event.pointerType === 'touch' && !penDown) {
@@ -1459,6 +1515,17 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
       }
     };
     const move = (event: PointerEvent) => {
+      const finger = fingers.get(event.pointerId);
+      if (fingerRef.current && finger) {
+        const before = { ...finger };
+        fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+        if (fingers.size >= 2) {
+          stage.scrollTop -= (event.clientY - before.y) / 2;
+          stage.scrollLeft -= (event.clientX - before.x) / 2;
+          event.stopPropagation();
+        }
+        return;
+      }
       if (!touch || event.pointerId !== touch.id || penDown) return;
       stage.scrollTop -= event.clientY - touch.y;
       stage.scrollLeft -= event.clientX - touch.x;
@@ -1467,6 +1534,7 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
     const up = (event: PointerEvent) => {
       if (event.pointerType === 'pen') penDown = false;
       if (touch && event.pointerId === touch.id) touch = null;
+      fingers.delete(event.pointerId);
     };
     stage.addEventListener('pointerdown', down, true);
     stage.addEventListener('pointermove', move, true);
@@ -1520,6 +1588,15 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
             placeholder="판 이름"
             title={document.name}
           />
+          <button
+            className={`gn-btn${showPlayback ? ' on' : ''}`}
+            onClick={() => setShowPlayback((value) => !value)}
+            aria-pressed={showPlayback}
+            aria-label="필기 과정 재생 패널"
+            title="필기 과정 재생"
+          >
+            <Icon name="panel" />
+          </button>
         </div>
 
         <div className="gn-group gn-tools">
@@ -1676,20 +1753,20 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
             </button>
           )}
           <span className="gn-sep" />
+          <button
+            className={`gn-btn${fingerDraw ? ' on' : ''}`}
+            onClick={() => setFingerDraw((value) => !value)}
+            aria-pressed={fingerDraw}
+            aria-label="손가락 필기"
+            title={fingerDraw ? '손가락 필기 켜짐 (두 손가락으로 화면 이동)' : '손가락 필기 꺼짐 (한 손가락으로 화면 이동)'}
+          >
+            <Icon name="touch" />
+          </button>
           <button className="gn-btn" onClick={() => setPrintOpen(true)} aria-label="PDF로 내보내기" title="필기 입힌 PDF로 내보내기">
             <Icon name="export" />
           </button>
           <button className="gn-btn" onClick={toggleFullscreen} aria-label="전체 화면" title="전체 화면">
             <Icon name="fullscreen" />
-          </button>
-          <button
-            className={`gn-btn${showPlayback ? ' on' : ''}`}
-            onClick={() => setShowPlayback((value) => !value)}
-            aria-pressed={showPlayback}
-            aria-label="필기 과정 재생 패널"
-            title="필기 과정 재생"
-          >
-            <Icon name="panel" />
           </button>
           <button className="gn-save" onClick={() => void save()} disabled={isSaving}>
             <Icon name="save" size={18} />
@@ -1817,7 +1894,6 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
 
         <div
           className="document-reading-stage"
-          hidden={layerView}
           ref={stageRef}
         >
           {format === 'note' ? (
@@ -1879,69 +1955,6 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
           )}
         </div>
 
-        {layerView && (
-          <div className="layer-stack" aria-label="3초 단위 레이어 화면">
-            {segmentCount === 0 && <p className="layer-empty">필기하면 3초마다 한 장씩 레이어 화면이 쌓여요.</p>}
-            {Array.from({ length: segmentCount }, (_, index) => {
-              const start = index * PLAYBACK_SEGMENT_MS;
-              const end = Math.min(start + PLAYBACK_SEGMENT_MS, duration);
-              const inGroup = strokes.filter((stroke) => layerOf(stroke, segmentCount) === index);
-              if (inGroup.length === 0) return null;
-              // 쓴 부분(위아래 여백 포함)만 창에 보여 줘서 여러 레이어가 한 화면에 들어오게 한다.
-              const pageRatio = defaultThumbAspect(format, document.orientation);
-              const written = strokeBounds(inGroup);
-              const frac = written
-                ? Math.min(1, Math.max(0.16, (written.maxY - written.minY) / PAGE_UNITS + 0.1))
-                : 1;
-              const top = written ? Math.min(1 - frac, Math.max(0, written.minY / PAGE_UNITS - 0.05)) : 0;
-              const cropAspect = pageRatio * frac;
-              const cropTop = top / frac;
-              const name = board.groupNames?.[`${activePage}:${index}`] ?? autoGroupName(inGroup);
-              return (
-                <section key={start} className="layer-frame">
-                  <header>
-                    <span className="lf-no">{index + 1}</span>
-                    <div>
-                      <strong>레이어 {index + 1}</strong>
-                      <small>
-                        {formatTime(start)} – {formatTime(Math.ceil(end / 1000) * 1000)} · {name} · 획 {inGroup.length}
-                      </small>
-                    </div>
-                    <button className="lf-btn" onClick={() => renameGroup(index, name)} title="이름 바꾸기" aria-label={`레이어 ${index + 1} 이름 바꾸기`}>
-                      <Icon name="pen" size={15} />
-                    </button>
-                    <button
-                      className="lf-btn play"
-                      onClick={() => {
-                        setLayerView(false);
-                        playGroup(index);
-                      }}
-                      title="이 레이어만 재생"
-                      aria-label={`레이어 ${index + 1}만 재생`}
-                    >
-                      <Icon name="play" size={15} />
-                    </button>
-                  </header>
-                  <div className="lf-page">
-                    <div className="lf-crop" style={{ aspectRatio: `1 / ${cropAspect}` }}>
-                      <div className="lf-inner" style={{ top: `${-cropTop * 100}%` }}>
-                        <Thumbnail
-                          pdf={pdf}
-                          aspect={pageRatio}
-                          pageNumber={activePage}
-                          strokes={inGroup}
-                          paper={format === 'note' ? document.paper : undefined}
-                          usePaper={format === 'note'}
-                          width={460}
-                        />
-                      </div>
-                    </div>
-                  </div>
-                </section>
-              );
-            })}
-          </div>
-        )}
         {showPlayback && (
           <aside className="playback-panel" aria-label="필기 과정 재생">
             <h3>필기 과정</h3>
@@ -1985,9 +1998,6 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
                 ))}
               </select>
             )}
-            <button className="layer-view-btn" onClick={() => setLayerView((value) => !value)} aria-pressed={layerView}>
-              {layerView ? '← 문서 화면으로 돌아가기' : '레이어 화면으로 보기'}
-            </button>
             <div className="layer-tools">
               <p className="timeline-label">레이어 (3초마다 한 장 · 아래가 앞)</p>
               <span className="lt-btns">
@@ -2085,13 +2095,20 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
                                     aria-label={`레이어 ${index + 1} ${name}, ${formatPreciseTime(start)}부터 ${formatPreciseTime(end)}까지, 획 ${layer.strokes.length}개`}
                                     aria-current={index === currentSegment ? 'time' : undefined}
                                   >
-                                    <LayerThumb strokes={layer.strokes} aspect={layerAspect} />
                                     <span className="tg-text">
                                       <b>레이어 {index + 1}</b>
                                       <small>
                                         {name} · {formatTime(start)}–{formatTime(Math.ceil(end / 1000) * 1000)} · 획 {layer.strokes.length}
                                       </small>
                                     </span>
+                                    <LayerWindow
+                                      strokes={layer.strokes}
+                                      pdf={pdf}
+                                      format={format}
+                                      paper={document.paper}
+                                      orientation={document.orientation}
+                                      pageNumber={activePage}
+                                    />
                                   </button>
                                 </div>
                                 <div className="layer-actions">

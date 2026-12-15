@@ -3277,3 +3277,39 @@ button.active {
   -webkit-user-select: none;
   user-select: none;
 }
+
+/* 휴대폰 편집기: 도구 모음을 얇은 한두 줄로 줄여 필기 영역을 넓힌다 */
+@media (max-width:700px){
+  .gn-bar{flex-wrap:nowrap;overflow-x:auto;gap:4px;padding:4px 8px;justify-content:flex-start;scrollbar-width:none}
+  .gn-bar::-webkit-scrollbar{display:none}
+  .gn-bar .gn-group{flex-wrap:nowrap;flex:none;width:auto;margin:0;gap:2px}
+  .gn-bar .gn-right{width:auto;margin-left:0}
+  .gn-bar .gn-sep{display:none}
+  .gn-bar .gn-title{display:none}
+  .gn-bar button.gn-btn{width:38px;height:38px}
+  .gn-bar .gn-save{padding:6px 10px}
+  .gn-options{display:flex;flex-wrap:nowrap;overflow-x:auto;gap:8px;padding:4px 10px;justify-content:flex-start;scrollbar-width:none}
+  .gn-options .toolbar-hint,.gn-options .page-summary{display:none}
+  .gn-options .gn-options-center{flex:none;gap:8px}
+  .gn-options .group-actions{flex:none}
+  .gn-options label{white-space:nowrap}
+  .gn-msg{margin:4px 8px;padding:6px 10px;font-size:.85rem}
+}
+
+body.in-editor{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;overscroll-behavior:none}
+body.in-editor input,body.in-editor textarea,body.in-editor select{-webkit-user-select:text;user-select:text}
+
+/* 필기 과정 패널 안의 레이어 창 */
+.playback-panel .layer-row{display:flex;flex-direction:column;align-items:stretch;gap:6px}
+.playback-panel .layer-row .tg-main{display:flex;flex-direction:column;align-items:stretch;gap:6px;width:100%;text-align:left}
+.playback-panel .layer-row .tg-text{display:flex;flex-direction:column;gap:2px}
+.playback-panel .layer-row .lf-page{width:100%;border:1px solid #e3d8b4;border-radius:8px;overflow:hidden;background:#fff}
+.playback-panel .layer-row .lf-crop{position:relative;width:100%;overflow:hidden}
+.playback-panel .layer-row .lf-inner{position:absolute;left:0;width:100%}
+.playback-panel .layer-row{flex-direction:row;align-items:flex-start}
+.playback-panel .layer-row .tg-main{flex:1;min-width:0}
+.playback-panel .layer-row .thumb-page{width:100%}
+.playback-panel .layer-row .lf-inner .thumb-page{display:block}
+.playback-panel .timeline-group.layer .layer-row .tg-main{display:flex;flex-direction:column;align-items:stretch;gap:6px;flex:1;min-width:0;width:auto;padding:4px 4px 4px 0;box-sizing:border-box}
+.playback-panel .timeline-group.layer .layer-row .lf-page{padding:0;box-sizing:border-box;width:100%;background:#fff}
+.playback-panel .timeline-group.layer .tg-text small{white-space:normal}

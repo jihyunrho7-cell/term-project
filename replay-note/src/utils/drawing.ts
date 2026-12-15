@@ -61,16 +61,25 @@ function drawStroke(
     ctx.restore();
     return;
   }
-  for (let index = 1; index < points.length; index += 1) {
+  // 점과 점 사이의 중점을 이어 부드러운 곡선으로 그린다(손으로 쓴 획이 각져 보이지 않게).
+  const px = (point: Point) => (point.x / PAGE_UNITS) * canvas.width;
+  const py = (point: Point) => (point.y / PAGE_UNITS) * canvas.height;
+  const count = points.length;
+  for (let index = 1; index < count; index += 1) {
     const previous = points[index - 1];
     const point = points[index];
     ctx.lineWidth = baseWidth * Math.max(0.35, point.pressure || 0.5);
     ctx.beginPath();
-    ctx.moveTo((previous.x / PAGE_UNITS) * canvas.width, (previous.y / PAGE_UNITS) * canvas.height);
-    ctx.lineTo((point.x / PAGE_UNITS) * canvas.width, (point.y / PAGE_UNITS) * canvas.height);
+    const startX = index === 1 ? px(previous) : (px(previous) + px(points[index - 2])) / 2;
+    const startY = index === 1 ? py(previous) : (py(previous) + py(points[index - 2])) / 2;
+    ctx.moveTo(startX, startY);
+    if (index === count - 1) {
+      ctx.quadraticCurveTo(px(previous), py(previous), px(point), py(point));
+    } else {
+      ctx.quadraticCurveTo(px(previous), py(previous), (px(previous) + px(point)) / 2, (py(previous) + py(point)) / 2);
+    }
     ctx.stroke();
-  }
-  ctx.restore();
+  }  ctx.restore();
 }
 
 export function redrawPage(
@@ -93,15 +102,26 @@ export function drawLiveSegment(
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   const scale = canvas.width / PAGE_UNITS;
+  const pts = stroke.points;
+  const n = pts.length;
+  const px = (point: Point) => (point.x / PAGE_UNITS) * canvas.width;
+  const py = (point: Point) => (point.y / PAGE_UNITS) * canvas.height;
   ctx.save();
   strokeStyle(ctx, stroke, stroke.width * scale * Math.max(0.35, to.pressure || 0.5));
   ctx.beginPath();
-  ctx.moveTo((from.x / PAGE_UNITS) * canvas.width, (from.y / PAGE_UNITS) * canvas.height);
-  ctx.lineTo((to.x / PAGE_UNITS) * canvas.width, (to.y / PAGE_UNITS) * canvas.height);
+  if (n >= 3 && pts[n - 1] === to) {
+    // 직전 두 점의 중점에서 새 점 쪽 중점까지 곡선으로 잇는다(최종 그림과 같은 모양).
+    const p0 = pts[n - 3];
+    const p1 = pts[n - 2];
+    ctx.moveTo((px(p0) + px(p1)) / 2, (py(p0) + py(p1)) / 2);
+    ctx.quadraticCurveTo(px(p1), py(p1), (px(p1) + px(to)) / 2, (py(p1) + py(to)) / 2);
+  } else {
+    ctx.moveTo(px(from), py(from));
+    ctx.lineTo(px(to), py(to));
+  }
   ctx.stroke();
   ctx.restore();
 }
-
 export type Bounds = { minX: number; minY: number; maxX: number; maxY: number };
 
 /** 획들이 차지하는 영역(선 굵기 반영). 지우개 획은 제외한다. */
