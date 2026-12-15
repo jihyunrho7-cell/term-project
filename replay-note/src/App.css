@@ -3347,3 +3347,4 @@ body.in-editor input,body.in-editor textarea,body.in-editor select{-webkit-user-
 .playback-panel{flex-wrap:nowrap!important;flex-direction:column;overflow-y:auto}
 
 .app-version{display:block;color:#8a93a3;font-size:.72rem;font-weight:400;letter-spacing:0}
+.version-badge{position:fixed;left:8px;bottom:6px;z-index:2500;padding:2px 8px;border-radius:8px;background:rgba(255,255,255,.88);color:#5b6475;font-size:.7rem;pointer-events:none;box-shadow:0 0 0 1px rgba(0,0,0,.08)}

@@ -52,6 +52,7 @@ export default function App() {
 
   return (
     <>
+      <div className="version-badge" aria-label="앱 버전">T.note {__APP_VERSION__}</div>
       <a className="skip" href="#main">
         본문 바로가기
       </a>
