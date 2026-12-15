@@ -1427,8 +1427,18 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
       const { changeZoom: setZ, zoom: z } = shortcutsRef.current;
       setZ(z * (event.deltaY < 0 ? 1.1 : 1 / 1.1));
     };
+    // 태블릿(특히 아이패드)에서 펜을 길게 대거나 끌 때 문서가 이미지처럼 선택되거나 메뉴가 뜨는 것을 막는다.
+    const block = (event: Event) => event.preventDefault();
     stage.addEventListener('wheel', onWheel, { passive: false });
-    return () => stage.removeEventListener('wheel', onWheel);
+    stage.addEventListener('selectstart', block);
+    stage.addEventListener('contextmenu', block);
+    stage.addEventListener('dragstart', block);
+    return () => {
+      stage.removeEventListener('wheel', onWheel);
+      stage.removeEventListener('selectstart', block);
+      stage.removeEventListener('contextmenu', block);
+      stage.removeEventListener('dragstart', block);
+    };
   }, []);
 
   // 태블릿: 필기 캔버스는 touch-action:none 이므로 손가락 한 개로 화면을 넘기는 동작을 직접 처리한다.

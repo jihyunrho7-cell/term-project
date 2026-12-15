@@ -3246,3 +3246,34 @@ button.active {
   .gn-right{margin-left:0;width:100%}
   .gn-title{max-width:46vw}
 }
+
+/* 태블릿 필기: 문서가 이미지처럼 선택·확대·메뉴가 뜨지 않게 한다 */
+.editor,
+.document-reading-stage,
+.document-reading-stage *,
+.thumb-sidebar,
+.layer-stack {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-user-drag: none;
+}
+.editor input,
+.editor textarea,
+.editor select {
+  -webkit-user-select: text;
+  user-select: text;
+}
+.document-reading-stage canvas,
+.document-reading-stage img,
+.thumb-canvas {
+  -webkit-user-drag: none;
+  -webkit-touch-callout: none;
+}
+.ink-canvas,
+.tnote-office-ink {
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
