@@ -29,6 +29,8 @@ const MIN_WIDTH = 10;
 const MAX_WIDTH = 120;
 const SPEEDS = [0.5, 1, 2];
 const PLAYBACK_SEGMENT_MS = 3000;
+/** 획 사이에 쉰 시간을 기록에 반영하는 상한(레이어가 실제 필기 시간대로 나뉘게). */
+const MAX_PAUSE_MS = 2500;
 const AUTO_SAVE_MS = 5 * 60 * 1000; // 자동 저장 주기: 5분
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 3;
@@ -305,6 +307,8 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
   const handModeRef = useRef(false);
   handModeRef.current = handMode;
   const [printOpen, setPrintOpen] = useState(false);
+  // 지금 필기 중인 포인터. 손바닥 등 다른 포인터의 이동·뗌이 획을 망가뜨리지 않게 거른다.
+  const activePointerRef = useRef<number | null>(null);
   const [guideOpen, setGuideOpen] = useState(() => {
     try {
       return !localStorage.getItem(GUIDE_KEY);
@@ -639,6 +643,7 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
       return;
     }
     if (event.pointerType === 'touch' && !fingerRef.current) return;
+    activePointerRef.current = event.pointerId;
     lastCanvasRef.current = canvas;
     if (isPlaying) {
       // 재생 중에도 재생을 멈추지 않고 그 위에 바로 필기할 수 있다(재생 위치부터 기록된다).
@@ -671,7 +676,7 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
     const previousActivity = lastActivityRef.current.get(pageNumber);
     const idleTime = previousActivity === undefined ? 0 : now - previousActivity;
     const live = isPlaying;
-    const startTime = live ? Math.round(playheadRef.current) : pageDuration(pageStrokes);
+    const startTime = live ? Math.round(playheadRef.current) : pageDuration(pageStrokes) + (pageStrokes.length > 0 ? Math.min(Math.round(idleTime), MAX_PAUSE_MS) : 0);
     const paragraph = lastParagraph(pageStrokes) + (idleTime > PARAGRAPH_IDLE_MS && !live ? 1 : 0);
     const point = toPoint(canvas, event, startTime);
     const stroke: Stroke = {
@@ -740,6 +745,7 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
   }
 
   function handlePointerMove(canvas: HTMLCanvasElement, event: InkPointer) {
+    if (activePointerRef.current !== null && event.pointerId !== activePointerRef.current) return;
     if (laserRef.current) {
       if (laserDownRef.current) for (const part of coalescedOf(event)) placeLaser(canvas, part, false);
       return;
@@ -778,7 +784,7 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
       const point = toPoint(
         canvas,
         part,
-        active.live ? (active.baseT ?? 0) + elapsed * (active.speed ?? 1) : pageDuration(pageStrokes) + elapsed,
+        (active.baseT ?? 0) + elapsed * (active.live ? (active.speed ?? 1) : 1),
       );
       const previous = active.stroke.points[active.stroke.points.length - 1];
       if (previous && previous.x === point.x && previous.y === point.y) continue;
@@ -811,7 +817,9 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
   }
   cancelStrokeRef.current = cancelStroke;
 
-  function handlePointerUp() {
+  function handlePointerUp(event?: InkPointer) {
+    if (event && activePointerRef.current !== null && event.pointerId !== activePointerRef.current) return;
+    activePointerRef.current = null;
     if (laserDownRef.current) {
       endLaser();
       return;

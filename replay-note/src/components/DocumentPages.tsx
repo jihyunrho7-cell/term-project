@@ -23,7 +23,7 @@ const OFFICE_VIEWER_OPTIONS = {
 type DrawHandlers = {
   onDrawStart: (canvas: HTMLCanvasElement, event: InkPointer, pageNumber: number) => void;
   onDrawMove: (canvas: HTMLCanvasElement, event: InkPointer) => void;
-  onDrawEnd: () => void;
+  onDrawEnd: (event?: InkPointer) => void;
 };
 
 type PdfDocumentPagesProps = DrawHandlers & {
@@ -360,8 +360,8 @@ export function OfficeDocumentSurface({
           canvas.addEventListener('pointermove', (event) => {
             handlersRef.current.onDrawMove(canvas!, event);
           });
-          canvas.addEventListener('pointerup', () => handlersRef.current.onDrawEnd());
-          canvas.addEventListener('pointercancel', () => handlersRef.current.onDrawEnd());
+          canvas.addEventListener('pointerup', (up) => handlersRef.current.onDrawEnd(up));
+          canvas.addEventListener('pointercancel', (up) => handlersRef.current.onDrawEnd(up));
           page.append(canvas);
         }
         const scale = Math.min(window.devicePixelRatio || 1, 2);
