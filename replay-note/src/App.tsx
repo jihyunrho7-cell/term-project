@@ -7,7 +7,8 @@ import LoginDialog from './components/LoginDialog';
 import SiteNav from './components/SiteNav';
 import type { Board, DocumentRecord } from './types';
 import PlanDialog from './components/PlanDialog';
-import { claimPage, currentUser, logout, setPlan, type User } from './utils/auth';
+import ResetPasswordDialog from './components/ResetPasswordDialog';
+import { claimPage, currentUser, logout, readRecoveryToken, setPlan, type User } from './utils/auth';
 
 type View =
   | { name: 'landing' }
@@ -18,6 +19,7 @@ export default function App() {
   const [view, setView] = useState<View>({ name: 'landing' });
   const [user, setUser] = useState<User | null>(() => currentUser());
   const [loginOpen, setLoginOpen] = useState(false);
+  const [recoveryToken, setRecoveryToken] = useState<string | null>(() => readRecoveryToken());
   const [planReason, setPlanReason] = useState<string | null>(null);
   const pendingRef = useRef<View | null>(null);
 
@@ -106,6 +108,16 @@ export default function App() {
           <p>문서와 필기는 이 기기에만 저장됩니다. · 노지현 (20261325) · 기말 대체 과제</p>
           <p className="app-version">{__APP_VERSION__}</p>
         </footer>
+      )}
+      {recoveryToken && (
+        <ResetPasswordDialog
+          token={recoveryToken}
+          onDone={() => {
+            window.history.replaceState(null, '', window.location.pathname);
+            setRecoveryToken(null);
+            setLoginOpen(true);
+          }}
+        />
       )}
       {loginOpen && <LoginDialog onClose={() => setLoginOpen(false)} onDone={handleLogin} initialMode={pendingRef.current ? 'signup' : 'login'} />}
       {planReason !== null && user && (
