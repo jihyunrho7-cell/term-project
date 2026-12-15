@@ -33,7 +33,7 @@ const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 3;
 const ZOOM_STEP = 0.25;
 
-type ToolKey = 'hand' | 'pen' | 'highlighter' | 'eraser' | 'line' | 'rect' | 'ellipse';
+type ToolKey = 'hand' | 'pen' | 'highlighter' | 'eraser' | 'line' | 'rect' | 'ellipse' | 'laser';
 
 function clampZoom(value: number): number {
   return Math.round(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value)) * 100) / 100;
@@ -105,6 +105,8 @@ type Props = {
   board: Board;
   document: DocumentRecord;
   onBack: () => void;
+  /** 이 쪽에 필기해도 되는지(요금제 한도) 확인한다. */
+  onClaimPage?: (pageKey: string) => boolean;
 };
 
 type ActiveStroke = {
@@ -195,13 +197,36 @@ function LayerThumb({ strokes, aspect }: { strokes: Stroke[]; aspect: number }) 
   useEffect(() => {
     const canvas = ref.current;
     if (!canvas) return;
-    canvas.width = 120;
-    canvas.height = Math.round(120 * aspect);
-    redrawPage(canvas, strokes);
+    const bounds = strokeBounds(strokes);
+    const outWidth = 112;
+    if (!bounds) {
+      canvas.width = outWidth;
+      canvas.height = Math.round(outWidth * aspect * 0.3);
+      return;
+    }
+    // 큰 캔버스에 그린 뒤, 획이 있는 부분만 오려서 작은 미리보기에 확대해 보여 준다.
+    const big = window.document.createElement('canvas');
+    big.width = 640;
+    big.height = Math.round(640 * aspect);
+    redrawPage(big, strokes);
+    const pad = 500;
+    const x0 = Math.max(0, bounds.minX - pad);
+    const x1 = Math.min(PAGE_UNITS, bounds.maxX + pad);
+    const y0 = Math.max(0, bounds.minY - pad);
+    const y1 = Math.min(PAGE_UNITS, bounds.maxY + pad);
+    const sx = (x0 / PAGE_UNITS) * big.width;
+    const sy = (y0 / PAGE_UNITS) * big.height;
+    const sw = Math.max(1, ((x1 - x0) / PAGE_UNITS) * big.width);
+    const sh = Math.max(1, ((y1 - y0) / PAGE_UNITS) * big.height);
+    canvas.width = outWidth;
+    canvas.height = Math.max(24, Math.min(outWidth, Math.round((outWidth * sh) / sw)));
+    const context = canvas.getContext('2d');
+    if (!context) return;
+    context.clearRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(big, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
   }, [strokes, aspect]);
-  return <canvas ref={ref} className="layer-thumb" style={{ aspectRatio: `1 / ${aspect}` }} aria-hidden="true" />;
+  return <canvas ref={ref} className="layer-thumb" aria-hidden="true" />;
 }
-
 function formatTime(milliseconds: number): string {
   const seconds = Math.max(0, Math.floor(milliseconds / 1000));
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
@@ -213,7 +238,9 @@ function formatPreciseTime(milliseconds: number): string {
   return `${formatTime(Math.floor(tenths / 10) * 1000)}${fraction ? `.${fraction}` : ''}`;
 }
 
-export default function Editor({ board: initialBoard, document, onBack }: Props) {
+export default function Editor({ board: initialBoard, document, onBack, onClaimPage }: Props) {
+  const claimRef = useRef(onClaimPage);
+  claimRef.current = onClaimPage;
   const format: DocumentFormat = document.format ?? documentFormat(document.name) ?? 'pdf';
   const [board, setBoard] = useState(initialBoard);
   const [pdf, setPdf] = useState<PdfDocument | null>(null);
@@ -235,6 +262,10 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
   const selectDragRef = useRef<SelectDrag | null>(null);
   const handModeRef = useRef(false);
   handModeRef.current = handMode;
+  const [laser, setLaser] = useState(false);
+  const laserRef = useRef(false);
+  laserRef.current = laser;
+  const laserDownRef = useRef<{ dot: HTMLElement; x: number; y: number } | null>(null);
 
   function setSelection(next: Selection | null) {
     selectionRef.current = next;
@@ -473,7 +504,51 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
     };
   }
 
+  /** 레이저 포인터: 저장·녹화되지 않는 일시적인 빨간 점과 사라지는 꼬리. */
+  function placeLaser(canvas: HTMLCanvasElement, event: InkPointer, first: boolean) {
+    const rect = canvas.getBoundingClientRect();
+    const x = event.clientX - rect.left;
+    const y = event.clientY - rect.top;
+    const left = `${(x / rect.width) * 100}%`;
+    const top = `${(y / rect.height) * 100}%`;
+    const page = pageOf(canvas);
+    if (first) {
+      const dot = page.ownerDocument.createElement('div');
+      dot.className = 'laser-dot';
+      page.append(dot);
+      laserDownRef.current = { dot, x, y };
+    }
+    const current = laserDownRef.current;
+    if (!current) return;
+    current.dot.style.left = left;
+    current.dot.style.top = top;
+    // 이전 위치에서 지금 위치까지 이어지는 선분을 만들어 끊김 없는 꼬리를 만든다.
+    const length = Math.hypot(x - current.x, y - current.y);
+    if (length > 0.5) {
+      const seg = page.ownerDocument.createElement('div');
+      seg.className = 'laser-trail';
+      seg.style.left = `${current.x}px`;
+      seg.style.top = `${current.y}px`;
+      seg.style.width = `${length}px`;
+      seg.style.transform = `rotate(${Math.atan2(y - current.y, x - current.x)}rad)`;
+      seg.addEventListener('animationend', () => seg.remove());
+      page.append(seg);
+      current.x = x;
+      current.y = y;
+    }
+  }
+
+  function endLaser() {
+    laserDownRef.current?.dot.remove();
+    laserDownRef.current = null;
+  }
+
   function handlePointerDown(canvas: HTMLCanvasElement, event: InkPointer, pageNumber: number) {
+    if (laserRef.current) {
+      canvas.setPointerCapture(event.pointerId);
+      placeLaser(canvas, event, true);
+      return;
+    }
     if (event.pointerType === 'touch' || isPlaying) return;
     if (isPaused) {
       setIsPaused(false);
@@ -493,6 +568,10 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
       objectEraseRef.current = { pageNumber, original: pageStrokes, remaining: pageStrokes };
       setIsDrawing(true);
       eraseObjectsAt(canvas, event);
+      return;
+    }
+    if (tool !== 'eraser' && claimRef.current && !claimRef.current(`${boardRef.current.id}:${pageNumber}`)) {
+      canvas.releasePointerCapture(event.pointerId);
       return;
     }
     const now = performance.now();
@@ -558,6 +637,10 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
   }
 
   function handlePointerMove(canvas: HTMLCanvasElement, event: InkPointer) {
+    if (laserRef.current) {
+      if (laserDownRef.current) placeLaser(canvas, event, false);
+      return;
+    }
     if (selectDragRef.current) {
       moveSelect(canvas, event);
       return;
@@ -595,6 +678,10 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
   }
 
   function handlePointerUp() {
+    if (laserDownRef.current) {
+      endLaser();
+      return;
+    }
     if (selectDragRef.current) {
       endSelect();
       return;
@@ -735,7 +822,7 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
       if (!target) return pageStrokes;
       const peers = all.filter((layer) => layer.groupId === target.groupId);
       const position = peers.findIndex((layer) => layer.index === index);
-      const other = peers[position + (direction === 'up' ? 1 : -1)];
+      const other = peers[position + (direction === 'up' ? -1 : 1)];
       if (!other) return pageStrokes;
       const order = all.map((layer) => layer.index);
       const a = order.indexOf(target.index);
@@ -839,7 +926,9 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
   const layerAspect = pageAspect(document.orientation ?? 'portrait');
   const layerList = buildLayers(strokes, segmentCount, layerGroups);
 
-  const activeTool: ToolKey = handMode
+  const activeTool: ToolKey = laser
+    ? 'laser'
+    : handMode
     ? 'hand'
     : tool === 'eraser'
       ? 'eraser'
@@ -859,6 +948,7 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
   function pickColor(next: string) {
     setColor(next);
     setHandMode(false);
+    setLaser(false);
     if (tool === 'eraser') {
       penColorRef.current = next;
       setTool('pen');
@@ -871,8 +961,10 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
 
   function chooseTool(key: ToolKey) {
     setHandMode(key === 'hand');
+    setLaser(key === 'laser');
     if (key === 'hand') return;
     setSelection(null);
+    if (key === 'laser') return;
     if (key === 'pen' || key === 'highlighter' || key === 'eraser') {
       switchTool(key);
       setShape('free');
@@ -1088,6 +1180,13 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
         }
         ids = best ? [best.id] : [];
       }
+      // 그룹에 속한 획을 하나라도 고르면 같은 그룹 전체가 선택된다.
+      const groups = new Set(
+        candidates.filter((stroke) => ids.includes(stroke.id) && stroke.objectGroup).map((stroke) => stroke.objectGroup),
+      );
+      if (groups.size > 0) {
+        ids = candidates.filter((stroke) => ids.includes(stroke.id) || (stroke.objectGroup && groups.has(stroke.objectGroup))).map((stroke) => stroke.id);
+      }
       setSelection(ids.length > 0 ? { pageNumber: drag.pageNumber, ids } : null);
       return;
     }
@@ -1105,6 +1204,38 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
     pushHistory(current.pageNumber, original);
     updateStrokes(current.pageNumber, original.filter((stroke) => !current.ids.includes(stroke.id)));
     setSelection(null);
+  }
+
+  /** 선택한 획 두 개 이상을 하나의 그룹으로 묶는다(실행 취소 가능). */
+  function groupSelection() {
+    const current = selectionRef.current;
+    if (!current || current.ids.length < 2) return;
+    const original = pageStrokesOf(current.pageNumber);
+    const groupId = crypto.randomUUID();
+    pushHistory(current.pageNumber, original);
+    updateStrokes(
+      current.pageNumber,
+      original.map((stroke) => (current.ids.includes(stroke.id) ? { ...stroke, objectGroup: groupId } : stroke)),
+    );
+  }
+
+  function ungroupSelection() {
+    const current = selectionRef.current;
+    if (!current) return;
+    const original = pageStrokesOf(current.pageNumber);
+    const selected = original.filter((stroke) => current.ids.includes(stroke.id) && stroke.objectGroup);
+    if (selected.length === 0) return;
+    const groups = new Set(selected.map((stroke) => stroke.objectGroup));
+    pushHistory(current.pageNumber, original);
+    updateStrokes(
+      current.pageNumber,
+      original.map((stroke) => {
+        if (!stroke.objectGroup || !groups.has(stroke.objectGroup)) return stroke;
+        const { objectGroup: _removed, ...rest } = stroke;
+        void _removed;
+        return rest;
+      }),
+    );
   }
 
   /** 선택 도구일 때 마우스가 닿은 위치에 맞춰 커서 모양을 바꾼다. */
@@ -1152,8 +1283,8 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
     };
   }, [eraserMenu]);
 
-  const shortcutsRef = useRef({ undo, redo, changeZoom, zoom, deleteSelection });
-  shortcutsRef.current = { undo, redo, changeZoom, zoom, deleteSelection };
+  const shortcutsRef = useRef({ undo, redo, changeZoom, zoom, deleteSelection, groupSelection, ungroupSelection });
+  shortcutsRef.current = { undo, redo, changeZoom, zoom, deleteSelection, groupSelection, ungroupSelection };
 
   // 선택한 획을 감싸는 점선 상자(손잡이 포함)를 그린다. 선택이 바뀌거나 필기 내용이 바뀌면 다시 그린다.
   useEffect(() => {
@@ -1192,7 +1323,11 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
       const target = event.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
       const { undo: doUndo, redo: doRedo, changeZoom: setZ, zoom: z } = shortcutsRef.current;
-      if (event.key === 'z' || event.key === 'Z') {
+      if (event.key === 'g' || event.key === 'G') {
+        event.preventDefault();
+        if (event.shiftKey) shortcutsRef.current.ungroupSelection();
+        else shortcutsRef.current.groupSelection();
+      } else if (event.key === 'z' || event.key === 'Z') {
         event.preventDefault();
         if (event.shiftKey) doRedo();
         else doUndo();
@@ -1397,6 +1532,16 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
             </button>
           ))}
           <span className="gn-sep" />
+          <button
+            className={`gn-btn${activeTool === 'laser' ? ' on' : ''}`}
+            onClick={() => chooseTool('laser')}
+            aria-pressed={activeTool === 'laser'}
+            aria-label="레이저 포인터"
+            title="레이저 포인터"
+          >
+            <Icon name="laser" />
+          </button>
+          <span className="gn-sep" />
           <button className="gn-btn" onClick={undo} disabled={undoStack.length === 0 || isDrawing} aria-label="실행 취소" title="실행 취소 (Ctrl+Z)">
             <Icon name="undo" />
           </button>
@@ -1472,9 +1617,33 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
       </div>
 
       <div className="gn-options" aria-label="펜 설정">
-        <span className="toolbar-hint">
-          {handMode
-            ? '끌어서 선택 · 안쪽 끌면 이동 · 모서리로 크기 · Delete 삭제'
+        {handMode && selection && (
+          <span className="group-actions">
+            <button
+              className="group-btn"
+              onClick={groupSelection}
+              disabled={selection.ids.length < 2}
+              aria-label="선택한 획 그룹으로 묶기"
+              title="그룹 (Ctrl+G)"
+            >
+              그룹
+            </button>
+            <button
+              className="group-btn"
+              onClick={ungroupSelection}
+              disabled={!pageStrokesOf(selection.pageNumber).some((stroke) => selection.ids.includes(stroke.id) && stroke.objectGroup)}
+              aria-label="그룹 해제"
+              title="그룹 해제 (Ctrl+Shift+G)"
+            >
+              그룹 해제
+            </button>
+          </span>
+        )}
+        <span className="toolbar-hint" hidden={handMode && Boolean(selection)}>
+          {laser
+            ? '레이저 포인터: 누른 채 움직이면 붉은 점이 따라와요 (저장되지 않아요)'
+            : handMode
+            ? '끌어서 선택 · 안쪽 끌면 이동 · 모서리로 크기 · Ctrl+G 그룹 · Delete 삭제'
             : tool === 'eraser'
               ? eraserMode === 'pixel'
                 ? '픽셀 지우개: 닿은 부분만 지워요'
@@ -1623,6 +1792,15 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
               const end = Math.min(start + PLAYBACK_SEGMENT_MS, duration);
               const inGroup = strokes.filter((stroke) => layerOf(stroke, segmentCount) === index);
               if (inGroup.length === 0) return null;
+              // 쓴 부분(위아래 여백 포함)만 창에 보여 줘서 여러 레이어가 한 화면에 들어오게 한다.
+              const pageRatio = defaultThumbAspect(format, document.orientation);
+              const written = strokeBounds(inGroup);
+              const frac = written
+                ? Math.min(1, Math.max(0.16, (written.maxY - written.minY) / PAGE_UNITS + 0.1))
+                : 1;
+              const top = written ? Math.min(1 - frac, Math.max(0, written.minY / PAGE_UNITS - 0.05)) : 0;
+              const cropAspect = pageRatio * frac;
+              const cropTop = top / frac;
               const name = board.groupNames?.[`${activePage}:${index}`] ?? autoGroupName(inGroup);
               return (
                 <section key={start} className="layer-frame">
@@ -1650,15 +1828,19 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
                     </button>
                   </header>
                   <div className="lf-page">
-                    <Thumbnail
-                      pdf={pdf}
-                      aspect={defaultThumbAspect(format, document.orientation)}
-                      pageNumber={activePage}
-                      strokes={inGroup}
-                      paper={format === 'note' ? document.paper : undefined}
-                      usePaper={format === 'note'}
-                      width={460}
-                    />
+                    <div className="lf-crop" style={{ aspectRatio: `1 / ${cropAspect}` }}>
+                      <div className="lf-inner" style={{ top: `${-cropTop * 100}%` }}>
+                        <Thumbnail
+                          pdf={pdf}
+                          aspect={pageRatio}
+                          pageNumber={activePage}
+                          strokes={inGroup}
+                          paper={format === 'note' ? document.paper : undefined}
+                          usePaper={format === 'note'}
+                          width={460}
+                        />
+                      </div>
+                    </div>
                   </div>
                 </section>
               );
@@ -1695,7 +1877,7 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
               {layerView ? '← 문서 화면으로 돌아가기' : '레이어 화면으로 보기'}
             </button>
             <div className="layer-tools">
-              <p className="timeline-label">레이어 (3초마다 한 장)</p>
+              <p className="timeline-label">레이어 (3초마다 한 장 · 아래가 앞)</p>
               <span className="lt-btns">
                 <button onClick={undo} disabled={undoStack.length === 0 || isDrawing} aria-label="레이어 실행 취소" title="실행 취소 (Ctrl+Z)">
                   <Icon name="undo" size={16} />
@@ -1709,7 +1891,7 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
               {segmentCount === 0 && <p className="muted">필기하면 3초마다 레이어가 한 장씩 쌓여요.</p>}
               {segmentCount > 0 &&
                 layerGroups.map((group) => {
-                  const groupLayers = layerList.filter((layer) => layer.groupId === group.id).reverse();
+                  const groupLayers = layerList.filter((layer) => layer.groupId === group.id);
                   const groupHidden = hiddenGroups.includes(group.id);
                   const collapsed = collapsedGroups.includes(group.id);
                   return (
@@ -1806,7 +1988,7 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
                                     onClick={() => moveLayerOrder(index, 'up')}
                                     disabled={disabled || position === 0}
                                     aria-label={`레이어 ${index + 1} 위로`}
-                                    title="위로 (위에 쌓기)"
+                                    title="목록에서 위로 (뒤쪽으로)"
                                   >
                                     ▲
                                   </button>
@@ -1815,7 +1997,7 @@ export default function Editor({ board: initialBoard, document, onBack }: Props)
                                     onClick={() => moveLayerOrder(index, 'down')}
                                     disabled={disabled || position === groupLayers.length - 1}
                                     aria-label={`레이어 ${index + 1} 아래로`}
-                                    title="아래로 (아래에 쌓기)"
+                                    title="목록에서 아래로 (앞쪽으로)"
                                   >
                                     ▼
                                   </button>

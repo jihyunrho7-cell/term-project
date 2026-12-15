@@ -3155,3 +3155,54 @@ button.active {
   min-width: 0;
 }
 
+
+/* 레이어 창: 쓴 부분만 잘라서 보여 주기 + 미리보기 확대 */
+.lf-crop {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  background: #fff;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.15);
+}
+.lf-inner {
+  position: absolute;
+  left: 0;
+  width: 100%;
+}
+.lf-page .lf-crop .thumb-page {
+  box-shadow: none;
+}
+.layer-thumb {
+  width: auto;
+  height: auto;
+  max-width: 62px;
+  max-height: 44px;
+  aspect-ratio: auto;
+}
+
+/* 레이저 포인터 / 그룹 */
+.laser-dot{position:absolute;width:16px;height:16px;margin:-8px 0 0 -8px;border-radius:50%;background:#e60000;box-shadow:0 0 10px 4px rgba(230,0,0,.6);pointer-events:none;z-index:6}
+.laser-trail{position:absolute;height:10px;margin-top:-5px;border-radius:5px;background:#e60000;box-shadow:0 0 8px 2px rgba(230,0,0,.45);transform-origin:0 50%;pointer-events:none;z-index:5;animation:laserFade .9s ease-out forwards}
+@keyframes laserFade{to{opacity:0}}
+.group-actions{display:inline-flex;gap:6px;margin-right:10px}
+.group-btn{border:1px solid #d99a00;background:#fff1c7;color:#9a5b00;border-radius:8px;padding:4px 10px;font-size:13px;font-weight:700;cursor:pointer}
+.group-btn:disabled{opacity:.4;cursor:default}
+
+/* 로그인 폼 / 요금제 */
+.login-field{display:flex;flex-direction:column;gap:4px;width:100%;text-align:left;font-size:13px;font-weight:700;color:#5c4a1a;margin-top:8px}
+.login-field input{border:1px solid #e2d3a4;border-radius:10px;padding:10px 12px;font-size:15px;background:#fff}
+.login-field input:focus{outline:2px solid #f5b400;border-color:#f5b400}
+.login-error{color:#c0392b;font-size:13px;margin:8px 0 0}
+.login-submit{width:100%;margin-top:14px;justify-content:center}
+.lib-plan{display:block;margin-top:6px;background:#fff1c7;color:#9a5b00;border:1px solid #d99a00;border-radius:8px;padding:4px 8px;font-size:12px;font-weight:700;cursor:pointer}
+.plan-dialog{max-width:560px;width:calc(100vw - 32px)}
+.plan-reason{background:#fff1c7;color:#9a5b00;border-radius:10px;padding:10px 12px;font-weight:700}
+.plan-cards{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0}
+.plan-card{border:2px solid #eadfb8;border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:6px;text-align:left}
+.plan-card.current{border-color:#f5b400;background:#fffaf0}
+.plan-card strong{font-size:18px}
+.plan-card p{margin:0}
+.plan-card button{margin-top:auto;background:#f5b400;color:#2b2000;border:0;border-radius:10px;padding:9px;font-weight:800;cursor:pointer}
+.plan-now{margin-top:auto;font-weight:800;color:#9a5b00}
+@media (max-width:520px){.plan-cards{grid-template-columns:1fr}}
+.plan-dialog{padding:22px;box-sizing:border-box}.plan-dialog>.lib-ghost{width:100%;margin-top:10px}

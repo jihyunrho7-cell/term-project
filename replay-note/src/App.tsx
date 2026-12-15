@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import Editor from './components/Editor';
 import Landing from './components/Landing';
 import Library from './components/Library';
@@ -6,7 +6,8 @@ import Logo from './components/Logo';
 import LoginDialog from './components/LoginDialog';
 import SiteNav from './components/SiteNav';
 import type { Board, DocumentRecord } from './types';
-import { currentUser, loginWith, logout, type Provider, type User } from './utils/auth';
+import PlanDialog from './components/PlanDialog';
+import { claimPage, currentUser, logout, setPlan, type User } from './utils/auth';
 
 type View =
   | { name: 'landing' }
@@ -17,18 +18,36 @@ export default function App() {
   const [view, setView] = useState<View>({ name: 'landing' });
   const [user, setUser] = useState<User | null>(() => currentUser());
   const [loginOpen, setLoginOpen] = useState(false);
+  const [planReason, setPlanReason] = useState<string | null>(null);
+  const pendingRef = useRef<View | null>(null);
 
-  const goLibrary = () => setView({ name: 'library' });
+  // 로그인한 사람만 보관함·편집기를 쓸 수 있다.
+  const enter = (next: View) => {
+    if (!user) {
+      pendingRef.current = next;
+      setLoginOpen(true);
+      return;
+    }
+    setView(next);
+  };
+  const goLibrary = () => enter({ name: 'library' });
   const goLanding = () => setView({ name: 'landing' });
   const inEditor = view.name === 'editor';
-  const handleLogin = (provider: Provider) => {
-    setUser(loginWith(provider));
+  const handleLogin = (next: User) => {
+    setUser(next);
     setLoginOpen(false);
-    goLibrary();
+    setView(pendingRef.current ?? { name: 'library' });
+    pendingRef.current = null;
   };
   const handleLogout = () => {
     logout();
     setUser(null);
+    setView({ name: 'landing' });
+  };
+  const claim = (pageKey: string) => {
+    if (!user || claimPage(user, pageKey)) return true;
+    setPlanReason('이번 주 무료 필기 한도(5쪽)를 다 썼어요. 프로로 업그레이드하면 무제한으로 쓸 수 있어요.');
+    return false;
   };
 
   return (
@@ -48,7 +67,7 @@ export default function App() {
               onLogin={() => setLoginOpen(true)}
               onLogout={handleLogout}
               onStart={goLibrary}
-              onMarket={() => setView({ name: 'library', section: 'market' })} />
+              onMarket={() => enter({ name: 'library', section: 'market' })} />
           </div>
         </header>
       )}
@@ -64,6 +83,7 @@ export default function App() {
             user={user}
             onLogin={() => setLoginOpen(true)}
             onLogout={handleLogout}
+            onPlan={() => setPlanReason('')}
             onHome={goLanding}
             onOpen={(board, document) => setView({ name: 'editor', board, document })}
           />
@@ -74,6 +94,7 @@ export default function App() {
             board={view.board}
             document={view.document}
             onBack={goLibrary}
+            onClaimPage={claim}
           />
         )}
       </main>
@@ -84,13 +105,16 @@ export default function App() {
           <p>문서와 필기는 이 기기에만 저장됩니다. · 노지현 (20261325) · 기말 대체 과제</p>
         </footer>
       )}
-      {loginOpen && (
-        <LoginDialog
-          onClose={() => setLoginOpen(false)}
-          onLogin={handleLogin}
-          onGuest={() => {
-            setLoginOpen(false);
-            goLibrary();
+      {loginOpen && <LoginDialog onClose={() => setLoginOpen(false)} onDone={handleLogin} initialMode={pendingRef.current ? 'signup' : 'login'} />}
+      {planReason !== null && user && (
+        <PlanDialog
+          user={user}
+          reason={planReason}
+          onClose={() => setPlanReason(null)}
+          onChange={(plan) => {
+            const updated = setPlan(user.id, plan);
+            if (updated) setUser(updated);
+            setPlanReason(null);
           }}
         />
       )}

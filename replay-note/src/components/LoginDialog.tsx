@@ -1,14 +1,22 @@
-import { useEffect } from 'react';
-import type { Provider } from '../utils/auth';
+import { useEffect, useState, type FormEvent } from 'react';
+import { logIn, signUp, type User } from '../utils/auth';
 import Logo from './Logo';
 
 type Props = {
   onClose: () => void;
-  onLogin: (provider: Provider) => void;
-  onGuest: () => void;
+  onDone: (user: User) => void;
+  initialMode?: 'login' | 'signup';
+  reason?: string;
 };
 
-export default function LoginDialog({ onClose, onLogin, onGuest }: Props) {
+export default function LoginDialog({ onClose, onDone, initialMode = 'login', reason }: Props) {
+  const [mode, setMode] = useState<'login' | 'signup'>(initialMode);
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose();
@@ -17,32 +25,76 @@ export default function LoginDialog({ onClose, onLogin, onGuest }: Props) {
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const user = mode === 'signup' ? await signUp(email, password, name) : await logIn(email, password);
+      onDone(user);
+    } catch (problem) {
+      setError(problem instanceof Error ? problem.message : '문제가 생겼어요. 다시 시도해 주세요.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="dialog-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-      <div className="dialog login" role="dialog" aria-modal="true" aria-label="로그인 또는 회원가입">
+      <form className="dialog login" role="dialog" aria-modal="true" aria-label="로그인 또는 회원가입" onSubmit={submit}>
         <Logo size={44} />
-        <h3>T.note 시작하기</h3>
-        <p className="login-sub">처음이면 자동으로 가입돼요. 계정이 하나로 통합돼요.</p>
-        <button className="sns kakao" onClick={() => onLogin('kakao')}>
-          <span className="sns-mark" aria-hidden="true">K</span>
-          카카오로 계속하기
+        <h3>{mode === 'signup' ? '회원가입' : '로그인'}</h3>
+        <p className="login-sub">{reason ?? 'T.note는 로그인 후 사용할 수 있어요. 무료 계정은 일주일에 5쪽까지 필기할 수 있어요.'}</p>
+        {mode === 'signup' && (
+          <label className="login-field">
+            이름
+            <input value={name} onChange={(event) => setName(event.target.value)} autoComplete="name" placeholder="홍길동" />
+          </label>
+        )}
+        <label className="login-field">
+          이메일
+          <input
+            type="email"
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+            autoComplete="email"
+            placeholder="name@example.com"
+            required
+          />
+        </label>
+        <label className="login-field">
+          비밀번호
+          <input
+            type="password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+            placeholder={mode === 'signup' ? '8자 이상' : '비밀번호'}
+            required
+          />
+        </label>
+        {error && (
+          <p className="login-error" role="alert">
+            {error}
+          </p>
+        )}
+        <button type="submit" className="lib-new-btn login-submit" disabled={busy}>
+          {busy ? '확인 중…' : mode === 'signup' ? '가입하고 시작하기' : '로그인'}
         </button>
-        <button className="sns naver" onClick={() => onLogin('naver')}>
-          <span className="sns-mark" aria-hidden="true">N</span>
-          네이버로 계속하기
-        </button>
-        <button className="sns google" onClick={() => onLogin('google')}>
-          <span className="sns-mark" aria-hidden="true">G</span>
-          구글로 계속하기
-        </button>
-        <div className="login-or">또는</div>
-        <button className="lib-ghost login-guest" onClick={onGuest}>
-          회원가입 없이 비회원으로 사용
+        <button
+          type="button"
+          className="lib-ghost login-guest"
+          onClick={() => {
+            setMode(mode === 'signup' ? 'login' : 'signup');
+            setError('');
+          }}
+        >
+          {mode === 'signup' ? '이미 계정이 있어요 · 로그인' : '처음이에요 · 회원가입'}
         </button>
         <p className="login-fine">
-          시연용 로그인이에요. 실제 카카오·네이버·구글 연동은 서비스 등록 후 연결되며, 지금은 계정과 문서가 이 기기에만 저장돼요.
+          계정은 이 기기의 브라우저에 저장되고 비밀번호는 암호화(해시)되어 저장돼요. 다른 기기와는 동기화되지 않아요.
         </p>
-      </div>
+      </form>
     </div>
   );
 }

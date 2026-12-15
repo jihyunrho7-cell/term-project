@@ -20,6 +20,8 @@ export type Stroke = {
   points: Point[];
   /** 레이어 쌓는 순서(클수록 위). 없으면 시간 순서 */
   layerRank?: number;
+  /** 같은 값을 가진 획은 선택·이동·크기 조절을 함께 한다(그룹). */
+  objectGroup?: string;
   /** 소속 레이어 그룹 id. 없으면 기본 그룹 */
   groupId?: string;
 };

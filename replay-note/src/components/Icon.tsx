@@ -28,7 +28,8 @@ export type IconName =
   | 'check'
   | 'market'
   | 'eraser-stroke'
-  | 'select';
+  | 'select'
+  | 'laser';
 
 const PATHS: Record<IconName, ReactNode> = {
   home: (
@@ -70,6 +71,12 @@ const PATHS: Record<IconName, ReactNode> = {
   line: <path d="M5 19 19 5" />,
   rect: <rect x="4" y="5" width="16" height="14" rx="1" />,
   ellipse: <ellipse cx="12" cy="12" rx="9" ry="6" />,
+  laser: (
+    <>
+      <circle cx="12" cy="12" r="3" fill="currentColor" />
+      <path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" />
+    </>
+  ),
   undo: (
     <>
       <path d="M3 7v6h6" />

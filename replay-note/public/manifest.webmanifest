@@ -1,0 +1,16 @@
+{
+  "name": "T.note",
+  "short_name": "T.note",
+  "description": "문서 위에 쓰고, 쓴 과정을 다시 보는 노트",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#fff8e1",
+  "theme_color": "#f5b400",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
