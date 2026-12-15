@@ -3345,3 +3345,5 @@ body.in-editor input,body.in-editor textarea,body.in-editor select{-webkit-user-
 .guide-spot{position:relative;z-index:3001;box-shadow:0 0 0 4px #f5b400,0 0 0 8px rgba(245,180,0,.35)!important;border-radius:10px;background-color:#fff}.gn-btn b{font-size:1.05rem;line-height:1}
 /* 레이어가 많아져도 옆 칸으로 밀려나지 않고 세로로 쌓인 채 스크롤되게 한다 */
 .playback-panel{flex-wrap:nowrap!important;flex-direction:column;overflow-y:auto}
+
+.app-version{display:block;color:#8a93a3;font-size:.72rem;font-weight:400;letter-spacing:0}

@@ -2104,6 +2104,7 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
         {showPlayback && (
           <aside className="playback-panel" aria-label="필기 과정 재생">
             <h3>필기 과정</h3>
+            <small className="app-version" title="배포 버전">{__APP_VERSION__}</small>
             <p className="muted">{activePage}쪽 · {formatTime(duration)}</p>
             <div className="playback-buttons">
               {isPlaying ? (

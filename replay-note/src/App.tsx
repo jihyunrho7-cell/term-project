@@ -103,6 +103,7 @@ export default function App() {
         <footer className="site-footer">
           <p>T.note · 원본 문서는 그대로, 필기 과정은 자동으로</p>
           <p>문서와 필기는 이 기기에만 저장됩니다. · 노지현 (20261325) · 기말 대체 과제</p>
+          <p className="app-version">{__APP_VERSION__}</p>
         </footer>
       )}
       {loginOpen && <LoginDialog onClose={() => setLoginOpen(false)} onDone={handleLogin} initialMode={pendingRef.current ? 'signup' : 'login'} />}
