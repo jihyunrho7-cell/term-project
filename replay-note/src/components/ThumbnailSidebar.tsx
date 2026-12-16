@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { Board, DocumentFormat, Orientation, PaperKind, Stroke } from '../types';
 import { redrawPage } from '../utils/drawing';
 import type { PdfDocument } from '../utils/pdf';
 import { pageAspect, paperStyle } from '../utils/paper';
+import { getSlideSnapshot, slideSnapshotVersion, subscribeSlideSnapshots } from '../utils/slideSnapshots';
 
 const THUMB_WIDTH = 150;
 
@@ -13,6 +14,8 @@ type Props = {
   activePage: number;
   board: Board;
   documentName: string;
+  /** PPTX 슬라이드 스냅샷을 찾는 문서 번호 */
+  documentId?: string;
   paper?: PaperKind;
   orientation?: Orientation;
   onSelect: (pageNumber: number) => void;
@@ -34,6 +37,7 @@ export default function ThumbnailSidebar({
   activePage,
   board,
   documentName,
+  documentId,
   paper,
   orientation,
   onSelect,
@@ -63,7 +67,7 @@ export default function ThumbnailSidebar({
                 aria-label={`${pageNumber}쪽으로 이동`}
                 aria-current={pageNumber === activePage ? 'page' : undefined}
               >
-                <Thumbnail pdf={pdf} aspect={defaultAspect(format, orientation)} pageNumber={pageNumber} strokes={strokes} paper={format === 'note' ? paper : undefined} usePaper={format === 'note'} />
+                <Thumbnail pdf={pdf} slideDocId={format === 'pptx' ? documentId : undefined} aspect={defaultAspect(format, orientation)} pageNumber={pageNumber} strokes={strokes} paper={format === 'note' ? paper : undefined} usePaper={format === 'note'} />
                 <span className="thumb-number">{pageNumber}</span>
               </button>
             </li>
@@ -76,6 +80,8 @@ export default function ThumbnailSidebar({
 
 type ThumbnailProps = {
   width?: number;
+  /** 값이 있으면 PPTX 슬라이드 스냅샷을 배경으로 쓴다. */
+  slideDocId?: string;
   pdf: PdfDocument | null;
   aspect: number;
   pageNumber: number;
@@ -116,11 +122,40 @@ function cachedPageBitmap(pdf: PdfDocument, pageNumber: number, width: number, d
   }
   return found;
 }
-export function Thumbnail({ pdf, aspect: initialAspect, pageNumber, strokes, paper, usePaper, width = THUMB_WIDTH, eager = false, density = 2 }: ThumbnailProps) {
+export function Thumbnail({ pdf, slideDocId, aspect: initialAspect, pageNumber, strokes, paper, usePaper, width = THUMB_WIDTH, eager = false, density = 2 }: ThumbnailProps) {
   const holderRef = useRef<HTMLDivElement>(null);
   const pageCanvasRef = useRef<HTMLCanvasElement>(null);
   const inkCanvasRef = useRef<HTMLCanvasElement>(null);
   const [aspect, setAspect] = useState(initialAspect);
+  const slideHostRef = useRef<HTMLDivElement>(null);
+  const snapshotVersion = useSyncExternalStore(subscribeSlideSnapshots, slideSnapshotVersion);
+  const snapshot = slideDocId ? getSlideSnapshot(slideDocId, pageNumber) : undefined;
+
+  useEffect(() => {
+    const holder = holderRef.current;
+    const host = slideHostRef.current;
+    if (!holder || !host || !snapshot) return undefined;
+    // 스타일 규칙이 .flyfish-pptx-content .slide 아래로 한정돼 있어서 같은 이름의 래퍼로 감싼다.
+    const wrapper = window.document.createElement('div');
+    wrapper.className = 'flyfish-pptx-content';
+    wrapper.style.cssText = 'position:absolute;left:0;top:0;transform-origin:0 0;pointer-events:none';
+    wrapper.style.width = `${snapshot.width}px`;
+    wrapper.style.height = `${snapshot.height}px`;
+    wrapper.append(snapshot.node.cloneNode(true));
+    host.replaceChildren(wrapper);
+    setAspect(snapshot.height / snapshot.width);
+    const fit = () => {
+      wrapper.style.transform = `scale(${holder.clientWidth / snapshot.width})`;
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(holder);
+    return () => {
+      observer.disconnect();
+      host.replaceChildren();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [snapshot, snapshotVersion]);
 
   useEffect(() => {
     const holder = holderRef.current;
@@ -178,6 +213,7 @@ export function Thumbnail({ pdf, aspect: initialAspect, pageNumber, strokes, pap
   return (
     <div className="thumb-page" ref={holderRef} style={{ aspectRatio: `1 / ${aspect}`, ...(usePaper ? paperStyle(paper, width) : {}) }}>
       <canvas ref={pageCanvasRef} className="thumb-canvas" />
+      {slideDocId && <div ref={slideHostRef} className="thumb-slide" />}
       <canvas ref={inkCanvasRef} className="thumb-canvas thumb-ink" />
     </div>
   );

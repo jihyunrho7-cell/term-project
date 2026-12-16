@@ -6,6 +6,7 @@ import { redrawPage } from '../utils/drawing';
 import type { PdfDocument } from '../utils/pdf';
 import { documentPageSelector } from '../utils/document';
 import { pageAspect, paperStyle } from '../utils/paper';
+import { captureSlide, hasSlideSnapshot } from '../utils/slideSnapshots';
 
 export type InkPointer = Pick<
   PointerEvent,
@@ -244,6 +245,7 @@ function PdfPageSurface({
 }
 
 type OfficeDocumentSurfaceProps = DrawHandlers & {
+  documentId: string;
   file: Blob;
   filename: string;
   format: Exclude<DocumentFormat, 'pdf' | 'note'>;
@@ -259,6 +261,7 @@ type OfficeDocumentSurfaceProps = DrawHandlers & {
 };
 
 export function OfficeDocumentSurface({
+  documentId,
   file,
   filename,
   format,
@@ -279,6 +282,8 @@ export function OfficeDocumentSurface({
   const handlersRef = useRef<DrawHandlers>({ onDrawStart, onDrawMove, onDrawEnd });
   const stateRef = useRef({ board, activePage, playhead, isAnimating, tool });
   const pageCountRef = useRef(0);
+  const sweepingRef = useRef(false);
+  const [preparing, setPreparing] = useState(false);
   handlersRef.current = { onDrawStart, onDrawMove, onDrawEnd };
   stateRef.current = { board, activePage, playhead, isAnimating, tool };
 
@@ -307,7 +312,7 @@ export function OfficeDocumentSurface({
     };
 
     const updateActivePage = (pages: HTMLElement[]) => {
-      if (!pages.length) return;
+      if (!pages.length || sweepingRef.current) return;
       const bounds = viewer.getBoundingClientRect();
       const center = bounds.top + Math.min(bounds.height, window.innerHeight) / 2;
       const nearest = pages.reduce((best, page) => {
@@ -339,6 +344,7 @@ export function OfficeDocumentSurface({
           : index + 1;
         highestPage = Math.max(highestPage, pageNumber);
         page.dataset.tnotePageNumber = String(pageNumber);
+        if (format === 'pptx' && !hasSlideSnapshot(documentId, pageNumber)) captureSlide(documentId, pageNumber, page);
         if (getComputedStyle(page).position === 'static') page.style.position = 'relative';
         // 슬라이드 안의 z-index 가 화면 전체(도구 모음·안내창)로 새지 않게 독립된 쌓임 맥락으로 만든다.
         page.style.isolation = 'isolate';
@@ -395,6 +401,58 @@ export function OfficeDocumentSurface({
       }
       updateActivePage(pages);
     };
+
+    // PPTX: 뷰어가 화면 근처 슬라이드만 그리므로, 처음에 한 번 문서를 훑어 모든 슬라이드를 미리보기용으로 저장한다.
+    const sweep = async () => {
+      const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
+      for (let attempt = 0; attempt < 40 && !disposed; attempt += 1) {
+        if (viewer.querySelectorAll('.flyfish-pptx-slide-slot').length > 0 && viewer.querySelector('.flyfish-pptx-slide-slot > .slide')) break;
+        await wait(150);
+      }
+      // 뷰어가 슬라이드 칸을 다 만들 때까지(개수가 잠시 변하지 않을 때까지) 기다린다.
+      let lastCount = -1;
+      let stableFor = 0;
+      for (let attempt = 0; attempt < 120 && !disposed && stableFor < 5; attempt += 1) {
+        const count = viewer.querySelectorAll('.flyfish-pptx-slide-slot').length;
+        stableFor = count === lastCount ? stableFor + 1 : 0;
+        lastCount = count;
+        await wait(150);
+      }
+      if (disposed) return;
+      const slots = Array.from(viewer.querySelectorAll<HTMLElement>('.flyfish-pptx-slide-slot')).slice(0, 150);
+      const missing = slots.filter((slot) => !hasSlideSnapshot(documentId, Number(slot.dataset.slideNumber)));
+      if (missing.length === 0) return;
+      let scroller: HTMLElement | null = slots[0].parentElement;
+      while (scroller && !(scroller.scrollHeight > scroller.clientHeight + 40 && ['auto', 'scroll'].includes(getComputedStyle(scroller).overflowY))) {
+        scroller = scroller.parentElement;
+      }
+      if (!scroller) return;
+      const startTop = scroller.scrollTop;
+      const previousBehavior = scroller.style.scrollBehavior;
+      sweepingRef.current = true;
+      setPreparing(true);
+      scroller.style.scrollBehavior = 'auto';
+      viewer.style.visibility = 'hidden';
+      try {
+        for (const slot of missing) {
+          if (disposed) break;
+          const number = Number(slot.dataset.slideNumber);
+          if (hasSlideSnapshot(documentId, number)) continue;
+          slot.scrollIntoView({ block: 'start' });
+          for (let attempt = 0; attempt < 40 && !slot.querySelector(':scope > .slide'); attempt += 1) await wait(30);
+          await wait(60);
+          scan();
+        }
+      } finally {
+        scroller.scrollTop = startTop;
+        scroller.style.scrollBehavior = previousBehavior;
+        viewer.style.visibility = '';
+        sweepingRef.current = false;
+        setPreparing(false);
+        scheduleScan();
+      }
+    };
+    if (format === 'pptx') void sweep();
 
     const observer = new MutationObserver(() => {
       scheduleScan();
@@ -453,7 +511,7 @@ export function OfficeDocumentSurface({
         void closePptRuntime().catch(onError);
       }
     };
-  }, [file, format, onActivePage, onError, onPageCount]);
+  }, [documentId, file, format, onActivePage, onError, onPageCount]);
 
   useEffect(() => {
     const viewer = viewerRef.current;
@@ -472,6 +530,7 @@ export function OfficeDocumentSurface({
 
   return (
     <div className="office-stage document-pages">
+      {preparing && <div className="office-preparing">미리보기를 준비하고 있어요…</div>}
       <div
         className="office-viewer"
         ref={viewerRef}

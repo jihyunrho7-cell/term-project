@@ -3351,3 +3351,6 @@ body.in-editor input,body.in-editor textarea,body.in-editor select{-webkit-user-
 
 .login-link{align-self:flex-start;padding:0;border:0;background:none;color:#9a5b00;font-size:.82rem;text-decoration:underline;cursor:pointer}
 .login-notice{margin:0;padding:8px 10px;border-radius:8px;background:#eaf6ec;color:#1d6b34;font-size:.85rem;line-height:1.5}
+.thumb-slide{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+.office-stage{position:relative}
+.office-preparing{position:sticky;top:8px;z-index:5;margin:8px auto;width:max-content;padding:6px 14px;border-radius:999px;background:rgba(255,255,255,.94);color:#5b6475;font-size:.85rem;box-shadow:0 1px 6px rgba(0,0,0,.18)}

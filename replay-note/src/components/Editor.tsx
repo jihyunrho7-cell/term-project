@@ -218,7 +218,7 @@ function buildLayers(pageStrokes: Stroke[], layerCount: number, groups: { id: st
 }
 
 /** 레이어 한 장의 창: 그 3초 동안 쓴 획과 문서 배경을, 쓴 부분만 오려서 보여 준다. */
-const LayerWindow = memo(LayerWindowView, (a, b) => a.pdf === b.pdf && a.format === b.format && a.paper === b.paper && a.orientation === b.orientation && a.pageNumber === b.pageNumber && strokeSignature(a.strokes) === strokeSignature(b.strokes));
+const LayerWindow = memo(LayerWindowView, (a, b) => a.pdf === b.pdf && a.format === b.format && a.paper === b.paper && a.orientation === b.orientation && a.pageNumber === b.pageNumber && a.slideDocId === b.slideDocId && strokeSignature(a.strokes) === strokeSignature(b.strokes));
 
 /** 레이어 창을 다시 그릴지 판단하는 가벼운 지문(획이 바뀌지 않았으면 같은 값). */
 function strokeSignature(list: Stroke[]): string {
@@ -238,7 +238,9 @@ function LayerWindowView({
   paper,
   orientation,
   pageNumber,
+  slideDocId,
 }: {
+  slideDocId?: string;
   strokes: Stroke[];
   pdf: PdfDocument | null;
   format: DocumentFormat;
@@ -256,6 +258,7 @@ function LayerWindowView({
         <div className="lf-inner" style={{ top: `${-(top / frac) * 100}%` }}>
           <Thumbnail
             pdf={pdf}
+            slideDocId={slideDocId}
             aspect={pageRatio}
             pageNumber={pageNumber}
             strokes={strokes}
@@ -2032,6 +2035,7 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
             activePage={activePage}
             board={board}
             documentName={document.name}
+            documentId={document.id}
             paper={document.paper}
             orientation={document.orientation}
             onSelect={goToPage}
@@ -2082,6 +2086,7 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
             )
           ) : (
             <OfficeDocumentSurface
+              documentId={document.id}
               file={document.file}
               filename={document.name}
               format={format}
@@ -2255,6 +2260,7 @@ export default function Editor({ board: initialBoard, document, onBack, onClaimP
                                       paper={document.paper}
                                       orientation={document.orientation}
                                       pageNumber={activePage}
+                                      slideDocId={format === 'pptx' ? document.id : undefined}
                                     />
                                   </button>
                                 </div>
