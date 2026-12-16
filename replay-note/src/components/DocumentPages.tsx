@@ -340,6 +340,8 @@ export function OfficeDocumentSurface({
         highestPage = Math.max(highestPage, pageNumber);
         page.dataset.tnotePageNumber = String(pageNumber);
         if (getComputedStyle(page).position === 'static') page.style.position = 'relative';
+        // 슬라이드 안의 z-index 가 화면 전체(도구 모음·안내창)로 새지 않게 독립된 쌓임 맥락으로 만든다.
+        page.style.isolation = 'isolate';
         let canvas = page.querySelector<HTMLCanvasElement>(':scope > .tnote-office-ink');
         if (!canvas) {
           canvas = page.ownerDocument.createElement('canvas');
@@ -350,7 +352,8 @@ export function OfficeDocumentSurface({
             inset: '0',
             width: '100%',
             height: '100%',
-            zIndex: '20',
+            // 실제 문서(특히 PPTX)의 도형은 z-index 가 수천까지 올라가므로, 필기 캔버스는 항상 맨 위에 둔다.
+            zIndex: '2147483000',
             pointerEvents: 'auto',
             touchAction: 'none',
           });
@@ -377,6 +380,15 @@ export function OfficeDocumentSurface({
         canvas.classList.toggle('eraser-cursor', stateRef.current.tool === 'eraser');
         drawPage(canvas, pageNumber);
       });
+      // PPTX 뷰어는 화면 근처 슬라이드만 그린다(나머지는 빈 칸). 빈 칸도 쪽으로 세어야 쪽 수·미리보기·쪽 이동이 맞는다.
+      if (format === 'pptx') {
+        viewer.querySelectorAll<HTMLElement>('.flyfish-pptx-slide-slot').forEach((slot, index) => {
+          const parsed = Number(slot.dataset.slideNumber);
+          const slotNumber = Number.isInteger(parsed) && parsed > 0 ? parsed : index + 1;
+          slot.dataset.tnotePageNumber = String(slotNumber);
+          highestPage = Math.max(highestPage, slotNumber);
+        });
+      }
       if (highestPage > pageCountRef.current) {
         pageCountRef.current = highestPage;
         onPageCount(highestPage);
